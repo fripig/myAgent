@@ -1,0 +1,92 @@
+## Purpose
+
+Show the owner's open assigned GitHub or GitLab issues for a session's repository in the dashboard, grouped by the repository's board statuses, link each issue to the sessions that mention it, and start a new Claude Code session for an issue. It brings the `gl-issues` Claude Code mod's panel to the phone dashboard.
+
+## ADDED Requirements
+
+### Requirement: Open the issue view from a session
+
+The session panel SHALL offer an `Issues` button, disabled while the session's host is offline. Pressing it SHALL open the issue view for the selected session and send `{ "action": "issues", "host": <host>, "target": <address> }`, showing `讀取中…` until the result arrives or `LIMITS.issuesResultTimeoutMs` (40000 ms) passes. On `ok: true` the header SHALL show `GitHub · <root basename>` or `GitLab · <root basename>` and `更新於 HH:MM:SS` (24-hour, local time of the result). On failure or timeout it SHALL show `<error>: <detail>` (or `<error>` without detail). With zero issues it SHALL show `沒有指派給你的 open issue。`. A 重新整理 button SHALL send `issues` again for the same host and target, and a ← button SHALL return to the session panel.
+
+#### Scenario: View opened
+
+- **WHEN** the owner selects `myAgent / Claude Code` (`t4w`) on online `macbook` and presses `Issues`, and the result is `{ ok: true, data: { root: "/Users/x/git/myAgent", provider: "github", board, issues: [...] } }`
+- **THEN** the page sent `{ "type": "cmd", "host": "macbook", "action": "issues", "target": "t4w" }` and the view header reads `GitHub · myAgent`
+
+#### Scenario: CLI failure shown
+
+- **WHEN** the result is `{ ok: false, error: "issues_failed", detail: "not a git repository" }`
+- **THEN** the view shows `issues_failed: not a git repository`
+
+#### Scenario: Slow listing still accepted
+
+- **WHEN** the result arrives 20 seconds after the command was sent
+- **THEN** the view shows the issues and no timeout
+
+---
+
+### Requirement: Issues grouped by board status
+
+The issue view SHALL show one group per board status in board order, followed by `（無狀態）`, omitting groups with no issues, each issue list sorted by ascending `id`. Each group header SHALL read `<status>（<count>）`, coloured with the board colour of that status when the colour matches `^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$`. The `done` status group SHALL be dimmed and collapsed when the view first renders and all other groups expanded; tapping a header SHALL toggle its group, and the state SHALL persist across 重新整理 for the same view.
+
+#### Scenario: Done collapsed on open
+
+- **WHEN** the board is `進行中, 討論中, 已完成` and the issues are #15 `進行中`, #12 `進行中`, #20 `已完成`, #7 `（無狀態）`
+- **THEN** the groups are `進行中（2）` listing #12 then #15, `已完成（1）` collapsed, and `（無狀態）（1）`; no `討論中` group is shown
+
+##### Example: grouping
+
+| board | issues (id:status) | groups shown (in order) |
+| ----- | ------------------ | ----------------------- |
+| `進行中, 討論中, 已完成` | `15:進行中, 12:進行中, 20:已完成, 7:（無狀態）` | `進行中（2）[12,15]`, `已完成（1）[20] collapsed`, `（無狀態）（1）[7]` |
+| default eight | (none) | (none), empty message |
+
+---
+
+### Requirement: Issue rows link to the issue and its sessions
+
+Each issue row SHALL show `#<id>` as a link to its `url` opening in a new tab with `rel="noopener"` (plain text when `url` is empty), the title, and a ▶ button. Below it, the row SHALL list each session on the view's host whose `cwd` equals `root` or starts with `root + "/"` and whose `name`, `where` or `cwd` mentions the issue number, as `↪ <label> · <status>`; tapping one SHALL select that session. A mention SHALL be a 1–5 digit number followed by a word boundary and preceded by `/issues/`, `/work_items/`, `gl-`, `#`, or, case-insensitively, `issue`, `work item` or `票` with an optional space and optional `#`. All issue strings SHALL be rendered as text, never as HTML.
+
+#### Scenario: Session mentions the issue
+
+- **WHEN** the view's root is `/Users/x/git/myAgent` on `macbook`, and `macbook` has `t5a` named `#12 新增登入頁` with cwd `/Users/x/git/myAgent`
+- **THEN** issue #12 shows `↪ #12 新增登入頁 · <t5a status>`, and tapping it selects `macbook` `t5a`
+
+#### Scenario: Title with markup
+
+- **WHEN** an issue title is `<img src=x onerror=alert(1)>`
+- **THEN** the row shows that literal text and no image element is created
+
+##### Example: session matching
+
+| root | session (host, cwd, name, where) | issue | Listed |
+| ---- | -------------------------------- | ----- | ------ |
+| `/a/myAgent` | macbook, `/a/myAgent/.claude/worktrees/gl-12-login`, —, — | 12 | yes |
+| `/a/myAgent` | macbook, `/a/myAgent`, `review issue #12`, — | 12 | yes |
+| `/a/myAgent` | macbook, `/a/myAgent`, —, `myAgent / 票 12` | 12 | yes |
+| `/a/myAgent` | macbook, `/a/myAgent`, `#123 x`, — | 12 | no |
+| `/a/myAgent` | macbook, `/a/myAgentX`, `#12`, — | 12 | no |
+| `/a/myAgent` | macmini, `/a/myAgent`, `#12`, — | 12 | no |
+
+---
+
+### Requirement: Start a session for an issue
+
+Pressing ▶ on an issue SHALL send `create` to the view's host with `target` set to the session the view was opened from, `text` set to `#<id> <title>` (when longer than 64 characters, its first 63 characters followed by `…`), and `issue` set to the id, and SHALL show `建立中…` and disable every ▶ in the view until the result arrives. On `ok: true` it SHALL select the session at `data.address` on that host. On failure or timeout it SHALL keep the view open and show the error code. ▶ SHALL be disabled while the host is offline.
+
+#### Scenario: Start for an issue
+
+- **WHEN** the view was opened from `macbook` `t4w` and the owner presses ▶ on #12 `新增登入頁`, and the result is `{ ok: true, data: { address: "t5b" } }`
+- **THEN** the page sent `{ "action": "create", "host": "macbook", "target": "t4w", "text": "#12 新增登入頁", "issue": 12 }` and selects `macbook` `t5b`
+
+#### Scenario: Start refused
+
+- **WHEN** the result is `{ ok: false, error: "session_limit" }`
+- **THEN** the view stays open, shows `session_limit`, and ▶ buttons are enabled again
+
+##### Example: session name
+
+| id | title | text sent |
+| -- | ----- | --------- |
+| 12 | `新增登入頁` | `#12 新增登入頁` |
+| 7 | 70 × `a` | `#7 ` + 60 × `a` + `…` (64 characters) |
