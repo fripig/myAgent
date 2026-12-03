@@ -267,6 +267,27 @@ export function createFeedback(r: ResultFrame): Feedback {
   return r.ok ? { kind: "ok", text: "已建立" } : { kind: "error", text: errorText(r) };
 }
 
+/** After a `create` result: close the form (and select the new session) only on success. */
+export function afterCreate(r: ResultFrame): { closeForm: boolean; select?: string } {
+  if (!r.ok) return { closeForm: false };
+  const address = (r.data as { address?: unknown } | null)?.address;
+  return typeof address === "string" && address !== "" ? { closeForm: true, select: address } : { closeForm: true };
+}
+
+/** After a `close` result: leave the panel only on success. */
+export function afterClose(r: ResultFrame): { deselect: boolean } {
+  return { deselect: r.ok };
+}
+
+/** How long a first 關閉 tap stays armed. */
+export const CLOSE_ARM_MS = 3000;
+
+/** One 關閉 tap: the first arms, a second within CLOSE_ARM_MS fires (and disarms), a later one re-arms. */
+export function armStep(state: { armedAt: number | null }, now: number): { fire: boolean; armedAt: number | null } {
+  if (state.armedAt !== null && now - state.armedAt <= CLOSE_ARM_MS) return { fire: true, armedAt: null };
+  return { fire: false, armedAt: now };
+}
+
 export function closeFeedback(r: ResultFrame, label: string): Feedback {
   return r.ok ? { kind: "ok", text: `已關閉 ${label}` } : { kind: "error", text: errorText(r) };
 }

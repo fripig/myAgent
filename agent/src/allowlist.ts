@@ -69,7 +69,6 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
     if (typeof target !== "string" || !TARGET_PATTERN.test(target)) return fail(cmd, "target_not_allowed");
     if (cmd.action === "key" && !isAllowedKey(cmd.key)) return fail(cmd, "key_not_allowed");
     if (cmd.action === "send" && !isAllowedText(cmd.text)) return fail(cmd, "text_not_allowed");
-    if (cmd.action === "create" && cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
     // Ending a lease needs no live target: the terminal may already be gone.
     if (cmd.action === "unwatch") {
       watcher!.unwatch(cmd.origin ?? "", target);
@@ -91,6 +90,7 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
       case "interrupt":
         return ok(cmd, await hc.interrupt(target));
       case "create": {
+        if (cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
         const live = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
         if (live.length >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
         const sibling = await hc.get(target);

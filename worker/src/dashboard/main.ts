@@ -8,6 +8,10 @@ import {
   applyFrame,
   applyScreenFrame,
   clearFilters,
+  CLOSE_ARM_MS,
+  afterClose,
+  afterCreate,
+  armStep,
   closeFeedback,
   createFeedback,
   createHostsFor,
@@ -502,15 +506,15 @@ async function submitCreate() {
   const r = await cmd(host, "create", name ? { target: sibling.address, text: name } : { target: sibling.address });
   createBusy = false;
   const fb = createFeedback(r);
-  if (!r.ok) {
+  const next = afterCreate(r);
+  if (!next.closeForm) {
     setCreateStatus("error", fb.text);
     syncCreateHosts();
     return;
   }
   closeCreate();
   showListFeedback(fb);
-  const address = (r.data as { address?: unknown } | null)?.address;
-  if (typeof address === "string") select(host, address);
+  if (next.select) select(host, next.select);
 }
 
 async function closeSelected() {
@@ -521,7 +525,7 @@ async function closeSelected() {
   showFeedback("pending", "關閉中…");
   const r = await cmd(host, "close", { target: address });
   const fb = closeFeedback(r, label);
-  if (!r.ok) {
+  if (!afterClose(r).deselect) {
     if (seq === feedbackSeq) showFeedback(fb.kind, fb.text);
     return;
   }
@@ -541,21 +545,25 @@ function wireCreateAndClose() {
   $("create-cancel").onclick = () => closeCreate();
   // Close needs two taps within 3 s, like interrupt.
   const close = $<HTMLButtonElement>("close");
+  let armedAt: number | null = null;
   let armTimer: ReturnType<typeof setTimeout> | undefined;
   const disarm = () => {
+    armedAt = null;
     close.dataset.armed = "false";
     close.textContent = "關閉";
   };
   close.onclick = () => {
-    if (close.dataset.armed === "true") {
-      clearTimeout(armTimer);
+    const step = armStep({ armedAt }, Date.now());
+    clearTimeout(armTimer);
+    if (step.fire) {
       disarm();
       void closeSelected();
       return;
     }
+    armedAt = step.armedAt;
     close.dataset.armed = "true";
     close.textContent = "再按一次關閉";
-    armTimer = setTimeout(disarm, 3000);
+    armTimer = setTimeout(disarm, CLOSE_ARM_MS);
   };
 }
 
@@ -564,7 +572,11 @@ function wireListControls() {
     opts = { ...opts, query: (e.target as HTMLInputElement).value };
     render(); // the search text is not stored
   };
-  $<HTMLSelectElement>("group-by").onchange = (e) => setOptions({ ...opts, groupBy: (e.target as HTMLSelectElement).value as GroupBy });
+  $<HTMLSelectElement>("group-by").onchange = (e) => {
+    const groupBy = (e.target as HTMLSelectElement).value as GroupBy;
+    if (groupBy !== "workspace") closeCreate(); // "＋" exists only under workspace grouping
+    setOptions({ ...opts, groupBy });
+  };
   $<HTMLSelectElement>("sort-by").onchange = (e) => setOptions({ ...opts, sortBy: (e.target as HTMLSelectElement).value as SortBy });
   for (const input of $("f-status").querySelectorAll<HTMLInputElement>("input[type=checkbox]")) {
     input.onchange = () => {

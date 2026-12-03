@@ -307,3 +307,10 @@ test("Kill fails: close reports hc_failed with the detail", async () => {
   const r = await handleCmd(cmd({ action: "close", target: "t4x" }), hc);
   assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "hc_failed", detail: "no such terminal", origin: "o1" });
 });
+
+test("create checks the target before the name: shell t2 with a bad name is target_not_allowed", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", target: "t2", text: "a".repeat(65) }), hc);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+});

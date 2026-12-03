@@ -287,3 +287,45 @@ test("Session closed: a fresh snapshot follows the result, without the closed te
   assert.ok(!(snap!.terminals as { address: string }[]).some((t) => t.address === "t4x"));
   agent.stop();
 });
+
+test("Session created: a fresh snapshot follows the result, listing the new terminal", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let created = false;
+  const hc = {
+    ls: async () => (created ? [...lsFixture, { address: "t5a", agent: "claude-code", state: "live", status: "idle", turn: 0 }] : lsFixture),
+    get: async (t: string) => ({ address: t, cwd: "/a" }),
+    create: async () => {
+      created = true;
+      return { address: "t5a" };
+    },
+  } as unknown as Hc;
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  const before = sent.length;
+  ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "n1", host: "macbook", origin: "u1", action: "create", target: "t4x" }) });
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  const after = sent.slice(before);
+  assert.equal(after[0]?.type, "result");
+  assert.deepEqual(after[0]?.data, { address: "t5a" });
+  const snap = after.find((f) => f.type === "snapshot");
+  assert.ok(snap, "a snapshot is sent after a successful create");
+  assert.ok((snap!.terminals as { address: string }[]).some((t) => t.address === "t5a"));
+  agent.stop();
+});

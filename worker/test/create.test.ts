@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_OPTIONS, applyFrame, closeFeedback, createFeedback, createHostsFor, emptyModel, siblingFor, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createFeedback, createHostsFor, emptyModel, siblingFor, view } from "../src/dashboard/model.ts";
 import type { Terminal } from "../../shared/protocol.ts";
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
@@ -59,4 +59,36 @@ test("close feedback: 已關閉 <label>, or the error code", () => {
   assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: true, data: { closed: "t4c" } }, "newssite / Claude Code"), { kind: "ok", text: "已關閉 newssite / Claude Code" });
   assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: false, error: "target_not_allowed" }, "x"), { kind: "error", text: "target_not_allowed" });
   assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: false, error: "hc_failed", detail: "no such terminal" }, "x"), { kind: "error", text: "hc_failed: no such terminal" });
+});
+
+// ---------- close arming ----------
+
+test("Two taps close a session: taps at 0 and 2999 ms fire once", () => {
+  const a = armStep({ armedAt: null }, 0);
+  assert.deepEqual(a, { fire: false, armedAt: 0 });
+  const b = armStep({ armedAt: a.armedAt }, 2999);
+  assert.deepEqual(b, { fire: true, armedAt: null });
+});
+
+test("Single tap does nothing: a tap after 3000 ms re-arms without firing", () => {
+  const a = armStep({ armedAt: null }, 0);
+  const b = armStep({ armedAt: a.armedAt }, 3001);
+  assert.deepEqual(b, { fire: false, armedAt: 3001 });
+  assert.deepEqual(armStep({ armedAt: 0 }, 3000), { fire: true, armedAt: null });
+});
+
+// ---------- after a result ----------
+
+test("Refused create: session_limit keeps the form open and selects nothing", () => {
+  assert.deepEqual(afterCreate({ type: "result", id: "1", ok: false, error: "session_limit" }), { closeForm: false });
+});
+
+test("create success closes the form and selects the new address", () => {
+  assert.deepEqual(afterCreate({ type: "result", id: "1", ok: true, data: { address: "t5a" } }), { closeForm: true, select: "t5a" });
+  assert.deepEqual(afterCreate({ type: "result", id: "1", ok: true, data: null }), { closeForm: true });
+});
+
+test("Close refused: target_not_allowed does not deselect", () => {
+  assert.deepEqual(afterClose({ type: "result", id: "1", ok: false, error: "target_not_allowed" }), { deselect: false });
+  assert.deepEqual(afterClose({ type: "result", id: "1", ok: true, data: { closed: "t4c" } }), { deselect: true });
 });
