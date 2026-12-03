@@ -16,11 +16,50 @@
 
     <main class="layout">
       <section class="list" aria-label="Sessions">
+        <div class="controls">
+          <input id="q" type="search" placeholder="搜尋名稱、路徑、address、主機…" aria-label="搜尋 session" autocomplete="off" />
+          <div class="selects">
+            <label>分組
+              <select id="group-by">
+                <option value="workspace">Workspace</option>
+                <option value="host">主機</option>
+                <option value="status">狀態</option>
+              </select>
+            </label>
+            <label>排序
+              <select id="sort-by">
+                <option value="name">名稱</option>
+                <option value="status">狀態</option>
+                <option value="turn">Turn</option>
+              </select>
+            </label>
+          </div>
+          <details id="filters" class="filters">
+            <summary>篩選</summary>
+            <fieldset id="f-status">
+              <legend>狀態</legend>
+              <label><input type="checkbox" value="blocked" /> blocked</label>
+              <label><input type="checkbox" value="working" /> working</label>
+              <label><input type="checkbox" value="idle" /> idle</label>
+              <label><input type="checkbox" value="done" /> done</label>
+            </fieldset>
+            <fieldset id="f-hosts">
+              <legend>主機</legend>
+            </fieldset>
+            <label class="switch"><input id="hide-idle" type="checkbox" /> 隱藏閒置（idle、done）</label>
+          </details>
+          <div class="summary">
+            <span id="shown"></span>
+            <button id="clear" type="button" class="link">清除篩選</button>
+          </div>
+          <p id="host-line" class="host-line"></p>
+        </div>
         <div id="needs" class="needs" hidden>
           <h2>需要輸入 <span id="needs-count" class="count"></span></h2>
           <ul id="needs-list" class="rows"></ul>
         </div>
-        <div id="hosts"></div>
+        <div id="groups"></div>
+        <p id="no-match" class="empty" hidden>沒有符合條件的 session</p>
         <p id="empty" class="empty">等待主機回報…</p>
       </section>
 

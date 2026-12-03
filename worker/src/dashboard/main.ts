@@ -3,15 +3,24 @@
 import { ALLOWED_KEYS, LIMITS, parseFrame, type ResultFrame, type ScreenFrame } from "../../../shared/protocol.ts";
 import {
   PENDING_FEEDBACK,
+  PREFS_KEY,
   actionFeedback,
   applyFrame,
   applyScreenFrame,
+  clearFilters,
   composeScreen,
   emptyModel,
+  filtersActive,
+  findRow,
+  parsePrefs,
   reconnectDelay,
+  serializePrefs,
   view,
   watchPlan,
+  type GroupBy,
+  type ListOptions,
   type LiveScreen,
+  type SortBy,
   type Row,
   type WatchKey,
 } from "./model.ts";
@@ -35,6 +44,8 @@ let history = "";
 let live: LiveScreen | null = null;
 let watching: WatchKey | null = null;
 let renewTimer: ReturnType<typeof setInterval> | undefined;
+/** List grouping, sort and filters; all but the search text are kept in localStorage. */
+let opts: ListOptions = { ...parsePrefs(loadPrefs()), query: "" };
 const pending = new Map<string, { resolve: (r: ResultFrame) => void; timer: ReturnType<typeof setTimeout> }>();
 
 // ---------- connection ----------
@@ -108,6 +119,7 @@ function cmd(host: string, action: string, extra: { target?: string; text?: stri
 
 function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   const li = document.createElement("li");
+  if (!r.online) li.className = "stale";
   const b = document.createElement("button");
   b.type = "button";
   b.className = "row";
@@ -131,41 +143,124 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   return li;
 }
 
+// ---------- list preferences ----------
+
+function loadPrefs(): string | null {
+  try {
+    return localStorage.getItem(PREFS_KEY);
+  } catch {
+    return null; // storage unavailable: keep the defaults in memory
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, serializePrefs(opts));
+  } catch {
+    // storage unavailable or full: the choices still apply until the page closes
+  }
+}
+
+function setOptions(next: ListOptions) {
+  opts = next;
+  savePrefs();
+  render();
+}
+
+let hostBoxesKey = "";
+
+/** One checkbox per known host, plus any stored host no longer reported so it can be unchecked. */
+function renderHostFilter(known: string[]) {
+  const hosts = [...new Set([...known, ...opts.hosts])].sort();
+  const key = `${hosts.join("\n")}|${opts.hosts.join("\n")}`;
+  if (key === hostBoxesKey) return;
+  hostBoxesKey = key;
+  const box = $("f-hosts");
+  box.replaceChildren(
+    box.querySelector("legend")!,
+    ...hosts.map((host) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = host;
+      input.checked = opts.hosts.includes(host);
+      input.onchange = () => {
+        const set = new Set(opts.hosts);
+        if (input.checked) set.add(host);
+        else set.delete(host);
+        setOptions({ ...opts, hosts: [...set].sort() });
+      };
+      label.append(input, ` ${host}`);
+      return label;
+    }),
+  );
+}
+
+/** Reflect `opts` in the controls (after load or clear). */
+function syncControls() {
+  const q = $<HTMLInputElement>("q");
+  if (q.value !== opts.query) q.value = opts.query;
+  $<HTMLSelectElement>("group-by").value = opts.groupBy;
+  $<HTMLSelectElement>("sort-by").value = opts.sortBy;
+  for (const input of $("f-status").querySelectorAll<HTMLInputElement>("input[type=checkbox]")) input.checked = opts.statuses.includes(input.value);
+  $<HTMLInputElement>("hide-idle").checked = opts.hideIdle;
+  for (const input of $("f-hosts").querySelectorAll<HTMLInputElement>("input[type=checkbox]")) input.checked = opts.hosts.includes(input.value);
+}
+
 function render() {
-  const v = view(model);
+  const v = view(model, opts);
+  const active = filtersActive(opts);
+
+  syncControls();
+  renderHostFilter(v.hostStates.map((h) => h.host));
+  $("filters").dataset.active = String(opts.statuses.length > 0 || opts.hosts.length > 0 || opts.hideIdle);
+  $("shown").textContent = `顯示 ${v.shown} / ${v.total}`;
+  $<HTMLButtonElement>("clear").disabled = !active;
+  $("host-line").replaceChildren(
+    ...v.hostStates.map((h) => {
+      const span = document.createElement("span");
+      if (!h.online) span.className = "off";
+      span.textContent = `${h.host} ${h.online ? "在線" : "離線"}`;
+      return span;
+    }),
+  );
 
   const needs = $("needs");
   needs.hidden = v.needsInput.length === 0;
   $("needs-count").textContent = String(v.needsInput.length);
   $("needs-list").replaceChildren(...v.needsInput.map((r) => rowButton(r, true)));
 
-  const hosts = $("hosts");
-  hosts.replaceChildren(
-    ...v.hosts.map((g) => {
+  const showHost = opts.groupBy !== "host";
+  $("groups").replaceChildren(
+    ...v.groups.map((g) => {
       const sec = document.createElement("div");
-      if (!g.online) sec.className = "stale";
+      if (g.online === false) sec.className = "stale";
       const h = document.createElement("h2");
-      h.className = `host-head${g.online ? "" : " offline"}`;
+      h.className = `host-head${g.online === false ? " offline" : ""}`;
       const name = document.createElement("span");
-      name.textContent = g.host;
+      name.textContent = g.title;
       const state = document.createElement("span");
       state.className = "state";
-      state.textContent = g.online ? `· ${g.rows.length}` : "· 離線 offline（資料可能過時）";
+      state.textContent = g.online === false ? `· 離線 offline（資料可能過時）· ${g.rows.length}` : `· ${g.rows.length}`;
       h.append(name, state);
-      const ul = document.createElement("ul");
-      ul.className = "rows";
-      ul.append(...g.rows.map((r) => rowButton(r, false)));
-      sec.append(h, ul);
+      sec.append(h);
+      if (g.rows.length > 0) {
+        const ul = document.createElement("ul");
+        ul.className = "rows";
+        ul.append(...g.rows.map((r) => rowButton(r, showHost)));
+        sec.append(ul);
+      }
       return sec;
     }),
   );
-  $("empty").hidden = v.hosts.length > 0;
+  $("empty").hidden = v.hostStates.length > 0;
+  $("no-match").hidden = v.hostStates.length === 0 || v.shown > 0;
   renderPanel();
 }
 
 function currentRow(): Row | undefined {
   if (!selected) return undefined;
-  return view(model).hosts.find((g) => g.host === selected!.host)?.rows.find((r) => r.address === selected!.address);
+  return findRow(model, selected.host, selected.address);
 }
 
 function renderPanel() {
@@ -318,7 +413,27 @@ async function act(action: "key" | "send" | "interrupt", extra: { key?: string; 
   return r.ok;
 }
 
+function wireListControls() {
+  $<HTMLInputElement>("q").oninput = (e) => {
+    opts = { ...opts, query: (e.target as HTMLInputElement).value };
+    render(); // the search text is not stored
+  };
+  $<HTMLSelectElement>("group-by").onchange = (e) => setOptions({ ...opts, groupBy: (e.target as HTMLSelectElement).value as GroupBy });
+  $<HTMLSelectElement>("sort-by").onchange = (e) => setOptions({ ...opts, sortBy: (e.target as HTMLSelectElement).value as SortBy });
+  for (const input of $("f-status").querySelectorAll<HTMLInputElement>("input[type=checkbox]")) {
+    input.onchange = () => {
+      const set = new Set(opts.statuses);
+      if (input.checked) set.add(input.value);
+      else set.delete(input.value);
+      setOptions({ ...opts, statuses: [...set] });
+    };
+  }
+  $<HTMLInputElement>("hide-idle").onchange = (e) => setOptions({ ...opts, hideIdle: (e.target as HTMLInputElement).checked });
+  $("clear").onclick = () => setOptions(clearFilters(opts));
+}
+
 function wire() {
+  wireListControls();
   $("back").onclick = () => {
     selected = null;
     syncWatch();

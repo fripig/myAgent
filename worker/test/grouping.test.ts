@@ -1,8 +1,10 @@
 // Runs with `node --test worker/test/grouping.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyFrame, emptyModel, reconnectDelay, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, applyFrame, emptyModel, reconnectDelay, view } from "../src/dashboard/model.ts";
 import { terminalLabel, type Terminal } from "../../shared/protocol.ts";
+
+const byHost = { ...DEFAULT_OPTIONS, groupBy: "host" as const };
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({
   agent: "claude-code",
@@ -17,9 +19,9 @@ test("Sessions grouped by host and labelled by Herdr name: the two-host example"
   const m = emptyModel();
   applyFrame(m, { type: "snapshot", host: "macbook", at: 1, terminals: [term({ address: "t4w", where: "w1" }), term({ address: "t2", agent: "zsh" })] });
   applyFrame(m, { type: "snapshot", host: "macmini", at: 1, terminals: [term({ address: "t1", where: "w2" })] });
-  const v = view(m);
+  const v = view(m, byHost);
   assert.deepEqual(
-    v.hosts.map((g) => [g.host, g.rows.map((r) => r.address)]),
+    v.groups.map((g) => [g.key, g.rows.map((r) => r.address)]),
     [
       ["macbook", ["t4w"]],
       ["macmini", ["t1"]],
@@ -47,7 +49,17 @@ test("Sessions needing input are pinned on top: a status frame moves a session i
   });
   const pinned = view(m).needsInput;
   assert.deepEqual(pinned, [
-    { host: "macmini", address: "t6", label: "pts news site / main", status: "blocked", statusMsg: "approve Bash: git push", online: true },
+    {
+      host: "macmini",
+      address: "t6",
+      label: "pts news site / main",
+      status: "blocked",
+      statusMsg: "approve Bash: git push",
+      online: true,
+      cwd: "/tmp",
+      turn: 0,
+      workspace: "pts news site",
+    },
   ]);
 });
 
@@ -55,12 +67,12 @@ test("Errors and offline state are visible: a host is offline until its agent fr
   const m = emptyModel();
   applyFrame(m, { type: "snapshot", host: "macbook", at: 1, terminals: [term({ address: "t4w" })] });
   applyFrame(m, { type: "snapshot", host: "macmini", at: 1, terminals: [term({ address: "t1" })] });
-  assert.deepEqual(view(m).hosts.map((g) => g.online), [false, false]);
+  assert.deepEqual(view(m, byHost).groups.map((g) => g.online), [false, false]);
   applyFrame(m, { type: "agent", host: "macbook", online: true });
   applyFrame(m, { type: "agent", host: "macmini", online: true });
   applyFrame(m, { type: "agent", host: "macbook", online: false });
-  const v = view(m);
-  assert.deepEqual(v.hosts.map((g) => [g.host, g.online, g.rows.length]), [
+  const v = view(m, byHost);
+  assert.deepEqual(v.groups.map((g) => [g.key, g.online, g.rows.length]), [
     ["macbook", false, 1],
     ["macmini", true, 1],
   ]);

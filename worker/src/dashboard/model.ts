@@ -44,40 +44,185 @@ export interface Row {
   status: string;
   statusMsg?: string;
   online: boolean;
+  cwd: string;
+  turn: number;
+  workspace: string;
 }
 
-export interface HostGroup {
-  host: string;
-  online: boolean;
+export type GroupBy = "host" | "workspace" | "status";
+export type SortBy = "name" | "status" | "turn";
+
+export interface ListOptions {
+  groupBy: GroupBy;
+  sortBy: SortBy;
+  query: string;
+  statuses: string[];
+  hosts: string[];
+  hideIdle: boolean;
+}
+
+export const DEFAULT_OPTIONS: ListOptions = { groupBy: "workspace", sortBy: "name", query: "", statuses: [], hosts: [], hideIdle: false };
+
+/** Order for status groups and the status sort; anything else ranks after these. */
+export const STATUS_RANK: readonly string[] = ["blocked", "working", "idle", "done"];
+
+export interface Group {
+  key: string;
+  title: string;
+  /** Set only when grouping by host. */
+  online?: boolean;
   rows: Row[];
 }
 
 export interface View {
   needsInput: Row[];
-  hosts: HostGroup[];
+  groups: Group[];
+  hostStates: { host: string; online: boolean }[];
+  shown: number;
+  total: number;
 }
 
-const byLabel = (a: Row, b: Row) => a.label.localeCompare(b.label) || a.address.localeCompare(b.address);
+/** Herdr workspace: `where` before the first " / ", else `name`, else the last `cwd` segment, else the address. */
+export function workspaceOf(t: Pick<Terminal, "where" | "name" | "cwd" | "address">): string {
+  if (t.where) {
+    const i = t.where.indexOf(" / ");
+    const w = (i < 0 ? t.where : t.where.slice(0, i)).trim();
+    if (w) return w;
+  }
+  if (t.name) return t.name;
+  return (t.cwd ?? "").split("/").filter(Boolean).at(-1) ?? t.address;
+}
 
-/** Claude Code terminals only, grouped by host, with the ones needing input pinned on top. */
-export function view(m: Model): View {
-  const groups: HostGroup[] = [];
-  const pinned: Row[] = [];
-  for (const host of [...m.hosts.keys()].sort()) {
-    const h = m.hosts.get(host)!;
-    const rows: Row[] = [];
+const byLabel = (a: Row, b: Row) => a.label.localeCompare(b.label) || a.host.localeCompare(b.host) || a.address.localeCompare(b.address);
+
+function groupKey(r: Row, by: GroupBy): string {
+  return by === "host" ? r.host : by === "workspace" ? r.workspace : r.status;
+}
+
+const statusTitle = (s: string) => s || "?";
+
+function compareGroupKeys(by: GroupBy) {
+  return (a: string, b: string) => (by === "status" ? statusRank(a) - statusRank(b) : 0) || statusTitle(a).localeCompare(statusTitle(b));
+}
+
+function statusRank(s: string): number {
+  const i = STATUS_RANK.indexOf(s);
+  return i < 0 ? STATUS_RANK.length : i;
+}
+
+const IDLE_STATUSES: readonly string[] = ["idle", "done"];
+
+/** Whether any filter (not grouping or sort) narrows the list. */
+export function filtersActive(o: ListOptions): boolean {
+  return o.query.trim() !== "" || o.statuses.length > 0 || o.hosts.length > 0 || o.hideIdle;
+}
+
+/** The same options with every filter reset; grouping and sort are kept. */
+export function clearFilters(o: ListOptions): ListOptions {
+  return { ...o, query: "", statuses: [], hosts: [], hideIdle: false };
+}
+
+function matches(r: Row, o: ListOptions): boolean {
+  if (o.statuses.length > 0 && !o.statuses.includes(r.status)) return false;
+  if (o.hosts.length > 0 && !o.hosts.includes(r.host)) return false;
+  if (o.hideIdle && IDLE_STATUSES.includes(r.status)) return false;
+  const q = o.query.trim().toLowerCase();
+  return q === "" || [r.label, r.cwd, r.address, r.host].some((f) => f.toLowerCase().includes(q));
+}
+
+function rowOrder(by: SortBy): (a: Row, b: Row) => number {
+  if (by === "status") return (a, b) => statusRank(a.status) - statusRank(b.status) || byLabel(a, b);
+  if (by === "turn") return (a, b) => b.turn - a.turn || byLabel(a, b);
+  return byLabel;
+}
+
+/** Every listed Claude Code terminal as a row, unfiltered. */
+function allRows(m: Model): Row[] {
+  const rows: Row[] = [];
+  for (const [host, h] of m.hosts) {
     for (const t of h.terminals.values()) {
       if (t.agent !== "claude-code") continue;
-      const row: Row = { host, address: t.address, label: terminalLabel(t), status: t.status, online: h.online };
+      const row: Row = {
+        host,
+        address: t.address,
+        label: terminalLabel(t),
+        status: t.status ?? "",
+        online: h.online,
+        cwd: t.cwd ?? "",
+        turn: typeof t.turn === "number" ? t.turn : 0,
+        workspace: workspaceOf(t),
+      };
       if (t.statusMsg) row.statusMsg = t.statusMsg;
       rows.push(row);
-      if (needsInput(t)) pinned.push(row);
     }
-    rows.sort(byLabel);
-    groups.push({ host, online: h.online, rows });
   }
-  pinned.sort((a, b) => a.host.localeCompare(b.host) || byLabel(a, b));
-  return { needsInput: pinned, hosts: groups };
+  return rows;
+}
+
+/** The row for one terminal regardless of list options, if it is still listed. */
+export function findRow(m: Model, host: string, address: string): Row | undefined {
+  return allRows(m).find((r) => r.host === host && r.address === address);
+}
+
+/** Claude Code terminals grouped, filtered and sorted per `opts`, with the ones needing input pinned on top. */
+export function view(m: Model, opts: ListOptions = DEFAULT_OPTIONS): View {
+  const rows = allRows(m);
+  const pinned = rows.filter((r) => needsInput(r)).sort((a, b) => a.host.localeCompare(b.host) || byLabel(a, b));
+  const hostStates = [...m.hosts.keys()].sort().map((host) => ({ host, online: m.hosts.get(host)!.online }));
+
+  const shown = rows.filter((r) => matches(r, opts));
+  const byKey = new Map<string, Row[]>();
+  for (const r of shown) {
+    const k = groupKey(r, opts.groupBy);
+    let list = byKey.get(k);
+    if (!list) byKey.set(k, (list = []));
+    list.push(r);
+  }
+  // An offline host keeps its header under host grouping even when the filters leave it empty.
+  if (opts.groupBy === "host") for (const h of hostStates) if (!h.online && !byKey.has(h.host)) byKey.set(h.host, []);
+  const groups: Group[] = [...byKey.keys()].sort(compareGroupKeys(opts.groupBy)).map((key) => {
+    const g: Group = { key, title: opts.groupBy === "status" ? statusTitle(key) : key, rows: byKey.get(key)!.sort(rowOrder(opts.sortBy)) };
+    if (opts.groupBy === "host") g.online = m.hosts.get(key)!.online;
+    return g;
+  });
+  return { needsInput: pinned, groups, hostStates, shown: shown.length, total: rows.length };
+}
+
+// ---------- list preferences ----------
+
+/** `localStorage` key for the list choices (the search text is never stored). */
+export const PREFS_KEY = "csr.listPrefs";
+
+export type ListPrefs = Omit<ListOptions, "query">;
+
+const GROUP_BYS: readonly GroupBy[] = ["host", "workspace", "status"];
+const SORT_BYS: readonly SortBy[] = ["name", "status", "turn"];
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** Stored choices, each field falling back to its default when missing or invalid. */
+export function parsePrefs(text: string | null): ListPrefs {
+  const { query: _query, ...defaults } = DEFAULT_OPTIONS;
+  let o: unknown;
+  try {
+    o = text === null ? null : JSON.parse(text);
+  } catch {
+    o = null;
+  }
+  if (typeof o !== "object" || o === null || Array.isArray(o) || (o as { v?: unknown }).v !== 1) return { ...defaults };
+  const r = o as Record<string, unknown>;
+  return {
+    groupBy: GROUP_BYS.includes(r.groupBy as GroupBy) ? (r.groupBy as GroupBy) : defaults.groupBy,
+    sortBy: SORT_BYS.includes(r.sortBy as SortBy) ? (r.sortBy as SortBy) : defaults.sortBy,
+    statuses: strings(r.statuses),
+    hosts: strings(r.hosts),
+    hideIdle: r.hideIdle === true,
+  };
+}
+
+/** The choices to store, without the search text. */
+export function serializePrefs(o: ListOptions): string {
+  return JSON.stringify({ v: 1, groupBy: o.groupBy, sortBy: o.sortBy, statuses: o.statuses, hosts: o.hosts, hideIdle: o.hideIdle });
 }
 
 /** Reconnect delays for the page: 1 s doubling up to 30 s. */

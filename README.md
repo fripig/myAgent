@@ -14,6 +14,8 @@
 - `shared/protocol.ts`：兩邊共用的訊息格式與限制。
 - 規格與設計：`docs/spectra/changes/claude-session-remote/`。
 
+網頁的 session 列表可以切換分組（Workspace／主機／狀態，預設 Workspace，即 Herdr 名稱「 / 」前那段），排序（名稱／狀態／Turn），並用文字搜尋、狀態、主機、「隱藏閒置」過濾。分組、排序與篩選記在各瀏覽器的 localStorage（搜尋文字不記）。「需要輸入」區塊不受篩選影響。
+
 ## 安全模型
 
 - **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
