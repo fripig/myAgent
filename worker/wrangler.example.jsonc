@@ -1,0 +1,31 @@
+// Copy to wrangler.jsonc (gitignored) and fill in your own values: `cp wrangler.example.jsonc wrangler.jsonc`.
+// Every person deploys their own Worker on their own Cloudflare account; never share one deployment.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "claude-session-remote",
+  // Optional: your Cloudflare account id. Needed only when `wrangler whoami` lists more than one account
+  // (or set CLOUDFLARE_ACCOUNT_ID instead).
+  // "account_id": "<your account id>",
+  // Only the main hostname is behind Cloudflare Access; never serve preview hostnames.
+  "preview_urls": false,
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // The Worker checks the Access JWT before serving the dashboard files too.
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "Hub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "vars": {
+    // Left empty, the Worker answers 403 to everything (fail closed), so a first deploy is safe.
+    // Fill in after creating your Access application: "<team>.cloudflareaccess.com" and the application's AUD tag.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  // Secret, not a var: AGENT_TOKENS = {"<host id>":"<token>", ...} (npx wrangler secret put AGENT_TOKENS)
+  "observability": { "enabled": true }
+}

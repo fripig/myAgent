@@ -12,7 +12,14 @@
 - `worker/`：Cloudflare Worker、Hub Durable Object、網頁（`public/`、`src/dashboard/`）。
 - `agent/`：host agent（Node 26 直接跑 TypeScript，沒有 runtime 相依套件）。
 - `shared/protocol.ts`：兩邊共用的訊息格式與限制。
-- 規格與設計：`docs/spectra/changes/claude-session-remote/`。
+- `docs/setup.md`：**啟動教學**，從 clone 到手機打開網頁。
+- 規格：`docs/spectra/specs/`；設計與變更紀錄：`docs/spectra/changes/archive/`。
+
+## 自己部署一份，不共用
+
+這個專案沒有共用的服務。每個人 clone 一份，部署到自己的 Cloudflare 帳號、用自己的 Cloudflare Access 保護，agent 只連自己的 Worker。網址、service token 和 host token 都不要給別人用；別人想用，請他照 [`docs/setup.md`](docs/setup.md) 部署自己的一份。
+
+repo 裡沒有任何人的個人設定：Cloudflare 帳號、Access team domain 與 AUD 放在各自的 `worker/wrangler.jsonc`（從 `wrangler.example.jsonc` 複製，已列入 gitignore）；token 放在 Worker secret 和各台電腦的 `~/.config/claude-session-remote/agent.json`。
 
 網頁的 session 列表可以切換分組（Workspace／主機／狀態，預設 Workspace，即 Herdr 名稱「 / 」前那段），排序（名稱／狀態／Turn），並用文字搜尋、狀態、主機、「隱藏閒置」過濾。點組標題可以收合或展開該組（收合時標題仍顯示數量與 working、blocked 各幾個），也可以「全部收合／全部展開」；有搜尋文字時所有組暫時展開。分組、排序、篩選與收合狀態記在各瀏覽器的 localStorage（搜尋文字不記）。「需要輸入」區塊不受篩選影響。
 
@@ -28,8 +35,8 @@ session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派�
 ## 安全模型
 
 - **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
-  - `owner`：只允許擁有者的 email 登入，給瀏覽器用；
-  - `host-agents`：一組 service token，給兩台電腦的 agent 用。
+  - `owner`：只允許你自己的 email 登入，給瀏覽器用；
+  - `host-agents`：一組 service token，給你各台電腦的 agent 用。
 - **Worker 本身也會驗 Access JWT**（team domain 的金鑰、應用程式 AUD、有效期）：
   - 除了 `/agent` 以外的路徑（網頁、`/ws`），JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
   - `/agent` 另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
@@ -50,92 +57,13 @@ session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派�
 - **能通過 Access 的人可以在電腦上啟動新的 Claude 程序，也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權。
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
 - **能通過 Access 的人可以看到你在這些 repo 被指派的 issue 標題**，因為 agent 用主機上 `gh`／`glab` 的登入身分讀取。
-- **service token 放在兩台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
-- **service token 一年後到期**（目前那組到 2027-12-02）。到期前要在 Zero Trust 輪替，並更新兩台電腦的設定檔。
+- **service token 放在每台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
+- **service token 會到期**（建立時選的期限，建議一年）。到期前要在 Zero Trust 輪替，並在每台電腦更新設定（見 `docs/setup.md` 的「回復與停用」）。
 
-## 設定步驟
+## 部署、更新與停用
 
-前提：Cloudflare 帳號已啟用 Zero Trust，`wrangler` 已登入，Node 26 以上。
+都在 [`docs/setup.md`](docs/setup.md)：
 
-1. **部署 Worker**
-
-   ```sh
-   cd worker && npm install && npm run deploy
-   ```
-
-   在 `ACCESS_TEAM_DOMAIN` 和 `ACCESS_AUD` 還是空的時候，Worker 對所有請求都回 403（fail closed），所以先部署是安全的。
-
-2. **建立 Access**（Zero Trust → Access）：
-   - service token：名稱例如 `claude-session-remote-agents`，期限一年。
-   - Self-hosted 應用程式，網域填 Worker 網址（例如 `claude-session-remote.<子網域>.workers.dev`），兩條規則：
-     - `owner`：Allow，Include email = 擁有者 email；
-     - `host-agents`：Service Auth，Include service token = 上面那組。
-   - 記下 team domain（`<team>.cloudflareaccess.com`）和應用程式的 AUD。
-3. **設定 Worker**：
-   - 把 team domain 和 AUD 填進 `worker/wrangler.jsonc` 的 `vars`；
-   - 每台主機各產生一組 token（`openssl rand -hex 32`），用下面的指令寫入 secret；
-   - 重新部署：`npm run deploy`。
-
-   ```sh
-   printf '{"macbook":"<token>","macmini":"<token>"}' | npx wrangler secret put AGENT_TOKENS
-   ```
-
-4. **檢查**（要先通過這一步，才能在任何電腦上啟動 agent）：
-
-   ```sh
-   # 不帶憑證：302 轉到 Access 登入頁
-   curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/ws
-   # 只帶 service token 開網頁：403
-   curl -s -o /dev/null -w '%{http_code}\n' -H 'CF-Access-Client-Id: …' -H 'CF-Access-Client-Secret: …' https://<worker>/
-   # service token＋錯的 bearer 連 /agent：401
-   curl -s -o /dev/null -w '%{http_code}\n' -H 'CF-Access-Client-Id: …' -H 'CF-Access-Client-Secret: …' \
-     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Authorization: Bearer wrong' https://<worker>/agent
-   ```
-
-5. **每台電腦的 agent 設定**：
-   - 在 `~/.config/claude-session-remote/agent.json` 寫入下面的內容，權限 600。agent 會拒絕權限更寬的設定檔。
-
-     ```json
-     { "hubUrl": "wss://<worker>/agent", "token": "<這台主機的 token>",
-       "accessClientId": "<…>.access", "accessClientSecret": "<…>" }
-     ```
-
-   - Herdr 的 `hc` 預設路徑是 `~/.local/bin/herdr-core`。
-   - 用 launchd 常駐（KeepAlive）。範本是 `agent/launchd/com.myagent.claude-session-remote.plist.template`，填入 node 路徑、`agent/` 目錄與家目錄後載入：
-
-     ```sh
-     L=com.myagent.claude-session-remote; P=~/Library/LaunchAgents/$L.plist
-     sed -e "s#__NODE__#$HOME/.vite-plus/bin/node#" -e "s#__AGENT_DIR__#<repo>/agent#" -e "s#__HOME__#$HOME#g" \
-       agent/launchd/$L.plist.template > $P
-     plutil -lint $P && launchctl bootstrap gui/$(id -u) $P
-     launchctl print gui/$(id -u)/$L | grep 'state ='   # 應為 running
-     ```
-
-     `__NODE__` 要填 Node 26 以上的絕對路徑，因為 launchd 不會讀 shell 的 PATH。日誌在 `~/Library/Logs/claude-session-remote.log`。
-
-     macmini 用 nvm 安裝的 Node 26，`__NODE__` 填 `~/.nvm/versions/node/v26.14.0/bin/node`。這個路徑含版本號，升級 Node 後要重新產生 plist，並用 `launchctl bootout` 加 `bootstrap` 重新載入。
-
-## 本機開發
-
-- `worker/.dev.vars`（已列入 gitignore，不會上傳）可以設定：
-  - `DEV_SKIP_ACCESS=1`：只在 `wrangler dev` 下略過 Access 檢查；
-  - 本機用的 `AGENT_TOKENS`。
-- 測試一定會檢查 Access，`vitest.config.ts` 會把 `DEV_SKIP_ACCESS` 清空。
-
-```sh
-cd worker && npm run typecheck && npm test   # Worker（vitest）＋網頁邏輯
-cd agent && npm test                         # host agent（node --test）
-```
-
-## 回復與停用
-
-- **立刻停止所有遠端操作**（擇一）：
-  - 在每台電腦執行 `launchctl bootout gui/$(id -u)/com.myagent.claude-session-remote`；
-  - 在 Zero Trust 撤銷 service token，agent 會連不上；
-  - 把 `AGENT_TOKENS` 換成新值，舊 token 會被拒絕。
-- **回到前一版 Worker**：`cd worker && npx wrangler rollback`，或在 dashboard 的 Deployments 選擇前一版。
-- **完全移除**：
-  1. 先停掉兩台電腦的 agent，刪除 `~/.config/claude-session-remote/`；
-  2. 執行 `npx wrangler delete claude-session-remote`；
-  3. 刪除 Access 應用程式與 service token。
+- 部署 Worker、建立 Access、設定 token、檢查保護；
+- 用 `agent/scripts/install.sh` 在每台 Mac 安裝 agent（會先檢查 Access 保護，沒通過就不啟動）；
+- 更新、本機開發與測試、立刻停用、回到前一版、完全移除。

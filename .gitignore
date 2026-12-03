@@ -7,3 +7,6 @@ node_modules/
 worker/public/app.js
 worker/public/app.css
 docs/spectra/.vector-search.db*
+
+# Personal Cloudflare settings (copy from worker/wrangler.example.jsonc)
+worker/wrangler.jsonc

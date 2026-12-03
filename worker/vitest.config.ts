@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      // The committed example, so tests run on a fresh clone; the bindings below stand in for the vars.
+      wrangler: { configPath: "./wrangler.example.jsonc" },
       miniflare: {
         bindings: {
           ACCESS_TEAM_DOMAIN: "test.cloudflareaccess.com",

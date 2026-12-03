@@ -2,7 +2,7 @@
 <!--
   Host agent for claude-session-remote, run by launchd as the logged-in user.
   Render by replacing __NODE__ (absolute path to a Node 26+ binary), __AGENT_DIR__ (absolute path to
-  this repo's agent/ directory) and __HOME__, then install to ~/Library/LaunchAgents/ (see README.md).
+  this repo's agent/ directory) and __HOME__, then install to ~/Library/LaunchAgents/; agent/scripts/install.sh does all of this (see docs/setup.md).
   Only load it after Cloudflare Access is configured and checked.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
