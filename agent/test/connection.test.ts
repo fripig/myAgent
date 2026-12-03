@@ -383,3 +383,59 @@ test("Session created: a fresh snapshot follows the result, listing the new term
   assert.ok((snap!.terminals as { address: string }[]).some((t) => t.address === "t5a"));
   agent.stop();
 });
+
+test("Periodic snapshots: an unchanged snapshot is not re-sent; a change, a status frame or a reconnect sends it again", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let records: HcTerminalRecord[] = [{ address: "t1", agent: "claude-code", cwd: "/r", state: "running", status: "idle", turn: 1 }];
+  let line: (l: string) => void = () => {};
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc: { ls: async () => records.map((r) => ({ ...r })) } as unknown as Hc,
+    attacher: noAttacher,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: () => ({ onLine: (cb) => (line = cb), onExit() {}, kill() {} }),
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  const flush = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  };
+  const snaps = (i: number) => sockets[i]!.sent.filter((f) => f.type === "snapshot").length;
+  agent.start();
+  sockets[0]!.ws.readyState = 1;
+  sockets[0]!.ws.onopen?.({});
+  await flush();
+  assert.equal(snaps(0), 1, "the first snapshot of a connection is sent");
+
+  clock.advance(60_000);
+  await flush();
+  assert.equal(snaps(0), 1, "an unchanged minute sends nothing");
+
+  records[0]!.turn = 2;
+  clock.advance(60_000);
+  await flush();
+  assert.equal(snaps(0), 2, "a changed snapshot is sent");
+
+  // A status frame changes the hub's copy, so the next snapshot goes out even if it matches the last one.
+  line(JSON.stringify({ params: { type: "status", terminal: "t1", data: { status: { state: "working" } } } }));
+  clock.advance(1000);
+  assert.ok(sockets[0]!.sent.some((f) => f.type === "status"));
+  clock.advance(59_000);
+  await flush();
+  assert.equal(snaps(0), 3, "the snapshot after a status frame is sent");
+
+  sockets[0]!.ws.readyState = 3;
+  sockets[0]!.ws.onclose?.({});
+  clock.advance(1000);
+  sockets[1]!.ws.readyState = 1;
+  sockets[1]!.ws.onopen?.({});
+  await flush();
+  assert.equal(snaps(1), 1, "a new connection gets the snapshot again");
+  agent.stop();
+});

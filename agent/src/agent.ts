@@ -75,6 +75,11 @@ export class Agent {
   private timers = new Set<unknown>();
   private connTimers = new Set<unknown>();
   private refreshScheduled = false;
+  /**
+   * The terminals of the last snapshot the hub got, as JSON; null when the hub's copy may differ
+   * (new connection, or a status frame changed it). An unchanged periodic snapshot is not re-sent.
+   */
+  private lastSnapshotKey: string | null = null;
   private stopped = false;
   readonly tracker: StatusTracker;
   private readonly clock: Clock;
@@ -88,7 +93,14 @@ export class Agent {
     this.clock = deps.clock ?? realClock;
     this.backoff = deps.backoff ?? new Backoff();
     this.log = deps.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
-    this.tracker = new StatusTracker((f) => this.sendFrame(f), () => this.scheduleRefresh(), this.clock);
+    this.tracker = new StatusTracker(
+      (f) => {
+        this.lastSnapshotKey = null;
+        this.sendFrame(f);
+      },
+      () => this.scheduleRefresh(),
+      this.clock,
+    );
     this.watcher = new TermWatcher({
       getSize: async (t) => {
         const r = await deps.hc.get(t);
@@ -143,6 +155,7 @@ export class Agent {
     }
     this.ws = ws;
     ws.onopen = () => {
+      this.lastSnapshotKey = null;
       this.log("connected to hub");
       this.later(this.connTimers, () => this.backoff.reset(), BACKOFF_RESET_AFTER_MS);
       void this.refreshSnapshot();
@@ -216,7 +229,12 @@ export class Agent {
       this.log(`snapshot failed: ${String(err)}`);
       return;
     }
-    this.sendFrame(this.tracker.setSnapshot(records));
+    const snap = this.tracker.setSnapshot(records);
+    const key = JSON.stringify(snap.terminals);
+    if (key === this.lastSnapshotKey) return;
+    if (!this.ws || this.ws.readyState !== OPEN) return;
+    this.lastSnapshotKey = key;
+    this.sendFrame(snap);
   }
 
   private scheduleRefresh(): void {
