@@ -260,7 +260,13 @@ test("size events from hc events reach the screen watch", async () => {
   const sockets: ReturnType<typeof openWs>[] = [];
   let emitLine: (line: string) => void = () => {};
   const events: EventsProcess = { onLine: (cb) => void (emitLine = cb), onExit() {}, kill() {} };
-  const attacher: Attacher = { attach: async () => ({ write() {}, close() {} }) };
+  let onData: (b: Buffer) => void = () => {};
+  const attacher: Attacher = {
+    attach: async (_t, _o, h) => {
+      onData = h.onData;
+      return { write() {}, close() {} };
+    },
+  };
   const hc = { ls: async () => lsFixture, get: async (t: string) => ({ address: t, cols: 154, rows: 41 }) } as unknown as Hc;
   const agent = new Agent({
     config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
@@ -283,6 +289,7 @@ test("size events from hc events reach the screen watch", async () => {
   ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "w1", host: "macbook", origin: "u1", action: "watch", target: "t4x" }) });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   emitLine(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "size", terminal: "t4x", data: { cols: 120, rows: 40 } } }));
+  onData(Buffer.from("x")); // the first frame waits for output and then carries the new size
   clock.advance(50);
   assert.deepEqual(
     sent.filter((f) => f.type === "term").map((f) => [f.cols, f.rows]),

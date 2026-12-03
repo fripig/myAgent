@@ -155,6 +155,17 @@ test("Size change", async () => {
   assert.deepEqual(frames[2], { type: "term", origin: "u1", target: "t4x", seq: 3, cols: 120, rows: 40, data: b64("Q") });
 });
 
+test("a size change before the first output waits for the first paint", async () => {
+  const { clock, att, frames, w } = setup();
+  await w.watch("u1", "t4x");
+  w.onEventLine(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "size", terminal: "t4x", data: { cols: 120, rows: 40 } } }));
+  await clock.advance(100);
+  assert.deepEqual(frames, [], "no empty first frame");
+  att.streams[0]!.out("hi");
+  await clock.advance(50);
+  assert.deepEqual(frames, [{ type: "term", origin: "u1", target: "t4x", seq: 1, reset: true, cols: 120, rows: 40, data: b64("hi") }]);
+});
+
 test("Lease expires; renewal keeps the stream and its seq", async () => {
   const { clock, att, frames, w } = setup();
   await w.watch("u1", "t4x");

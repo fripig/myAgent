@@ -245,3 +245,34 @@ test("Larger from automatic stores 9", () => {
   assert.equal(parseScreenFont(serializeScreenFont(next)), 9);
   assert.equal(parseScreenFont(serializeScreenFont("auto")), "auto");
 });
+
+// ---------- term-stream-followups ----------
+
+import { lineKey, reuseLines, tapEvents } from "../src/dashboard/model.ts";
+
+test("reading view reuse: unchanged, appended, shifted, changed", () => {
+  assert.deepEqual(reuseLines(["a", "b", "c"], ["a", "b", "c"]), [0, 1, 2], "unchanged: all reused in place");
+  assert.deepEqual(reuseLines(["a", "b", "c"], ["a", "b", "c", "d"]), [0, 1, 2, -1], "one appended line");
+  assert.deepEqual(reuseLines(["a", "b", "c", "d"], ["c", "d", "e", "f"]), [2, 3, -1, -1], "history limit dropped 2 lines");
+  assert.deepEqual(reuseLines(["a", "b", "c"], ["a", "X", "c"]), [0, -1, 2], "only the changed line is rebuilt");
+  assert.deepEqual(reuseLines([], ["a"]), [-1]);
+  assert.deepEqual(reuseLines(["a"], []), []);
+});
+
+test("line keys differ by text and by style", () => {
+  const plain = { wrapped: false, runs: [{ text: "ok" }] };
+  assert.equal(lineKey(plain), lineKey({ wrapped: false, runs: [{ text: "ok" }] }));
+  assert.notEqual(lineKey(plain), lineKey({ wrapped: false, runs: [{ text: "ok", bold: true }] }));
+  assert.notEqual(lineKey(plain), lineKey({ wrapped: false, runs: [{ text: "ok!" }] }));
+});
+
+test("tap decision: No mouse in the reading view", () => {
+  const cell = { col: 7, row: 3 };
+  assert.deepEqual(tapEvents({ moved: false, reporting: true, reading: false, cell }), [
+    { kind: "press", button: "left", col: 7, row: 3 },
+    { kind: "release", button: "left", col: 7, row: 3 },
+  ]);
+  assert.deepEqual(tapEvents({ moved: false, reporting: false, reading: false, cell }), [], "reporting off");
+  assert.deepEqual(tapEvents({ moved: false, reporting: true, reading: true, cell }), [], "reading view on");
+  assert.deepEqual(tapEvents({ moved: true, reporting: true, reading: false, cell }), [], "a swipe is not a tap");
+});

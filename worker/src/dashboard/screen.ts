@@ -29,6 +29,8 @@ export interface Screen {
   scrollLines(n: number): void;
   /** Scrollback and screen, cell by cell with styles, for the reading view. */
   readLines(): ReadLine[];
+  /** The live screen's rows as text, trailing spaces removed, whatever the owner has scrolled to. */
+  visibleRows(): string[];
 }
 
 const hex6 = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
@@ -87,10 +89,18 @@ export function createScreen(container: HTMLElement, initialFont: ScreenFont = "
       return { left: r.left, top: r.top, cellWidth: r.width / term.cols, cellHeight: r.height / term.rows, cols: term.cols, rows: term.rows };
     },
     scrollLines: (n) => term.scrollLines(n),
+    visibleRows() {
+      const buf = term.buffer.active;
+      const rows: string[] = [];
+      for (let y = buf.baseY; y < buf.baseY + term.rows; y++) rows.push(buf.getLine(y)?.translateToString(true) ?? "");
+      return rows;
+    },
     readLines() {
       const buf = term.buffer.active;
       const lines: ReadLine[] = [];
       let cell = buf.getNullCell();
+      const defaultBg = cssVar("--bg"); // read once per call, not per reverse-video cell
+      const defaultFg = cssVar("--text");
       for (let y = 0; y < buf.length; y++) {
         const line = buf.getLine(y);
         if (!line) continue;
@@ -103,7 +113,7 @@ export function createScreen(container: HTMLElement, initialFont: ScreenFont = "
           const run: ReadRun = { text: c.getChars() || " " };
           let fg = c.isFgDefault() ? undefined : c.isFgPalette() ? paletteColor(c.getFgColor()) : hex6(c.getFgColor());
           let bg = c.isBgDefault() ? undefined : c.isBgPalette() ? paletteColor(c.getBgColor()) : hex6(c.getBgColor());
-          if (c.isInverse()) [fg, bg] = [bg ?? cssVar("--bg"), fg ?? cssVar("--text")];
+          if (c.isInverse()) [fg, bg] = [bg ?? defaultBg, fg ?? defaultFg];
           if (fg) run.fg = fg;
           if (bg) run.bg = bg;
           if (c.isBold()) run.bold = true;

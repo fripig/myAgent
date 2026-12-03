@@ -290,9 +290,20 @@ export interface Feedback {
   text: string;
 }
 
-/** The feedback line for a finished `key`, `send` or `interrupt` action. */
-export function actionFeedback(action: "key" | "send" | "interrupt", key: string | undefined, r: ResultFrame): Feedback {
+/** Longest answer label shown in the feedback line before it is cut with `…`. */
+export const ANSWER_LABEL_MAX = 30;
+
+/**
+ * The feedback line for a finished `key`, `send` or `interrupt` action; `answerLabel` is the
+ * answer card button that sent the key, shown instead of the key's own label.
+ */
+export function actionFeedback(action: "key" | "send" | "interrupt", key: string | undefined, r: ResultFrame, answerLabel?: string): Feedback {
   if (!r.ok) return { kind: "error", text: r.detail ? `${r.error}: ${r.detail}` : r.error };
+  if (answerLabel !== undefined) {
+    const chars = [...answerLabel];
+    const shown = chars.length > ANSWER_LABEL_MAX ? `${chars.slice(0, ANSWER_LABEL_MAX).join("")}…` : answerLabel;
+    return { kind: "ok", text: `已送出 ${shown}` };
+  }
   const label = action === "send" ? "prompt" : action === "interrupt" ? "中斷" : (KEY_LABELS[key ?? ""] ?? key ?? "");
   return { kind: "ok", text: `已送出 ${label}` };
 }
@@ -600,4 +611,169 @@ export function releaseCell(cell: Cell | null, pressed: Cell | null): Cell | nul
 /** The stored form of a font choice (read back by `parseScreenFont`). */
 export function serializeScreenFont(choice: ScreenFont): string {
   return JSON.stringify(choice);
+}
+
+// ---------- answer card ----------
+
+export interface ChoiceOption {
+  n: number;
+  text: string;
+  selected: boolean;
+  freeText: boolean;
+}
+
+export interface Choices {
+  numbered: boolean;
+  question?: string;
+  options: ChoiceOption[];
+}
+
+/** `❯ 1. Yes` or `  2. No`: optional cursor, a number 1–9, a dot, then text. */
+const OPTION_ROW = /^\s*(❯\s*)?([1-9])\.\s+(\S.*)$/;
+/** `❯ No, exit`: the cursor row of a menu without numbers. */
+const CURSOR_ROW = /^(\s*❯\s+)(\S.*)$/;
+const MULTI_SELECT = ["[ ]", "[x]", "[X]", "[✓]"];
+const MAX_QUESTION_DISTANCE = 3;
+
+const isBlank = (r: string) => r.trim() === "";
+/** A row made only of box-drawing rules and spaces. */
+const isRule = (r: string) => /^[\s─╌]*[─╌][\s─╌]*$/.test(r);
+const isFreeText = (text: string) => text.replace(/^[1-9]\.\s+/, "").startsWith("Type something");
+
+/** The nearest non-blank, non-rule row at most 3 rows above `first`, trimmed. */
+function questionAbove(rows: readonly string[], first: number): string | undefined {
+  for (let j = first - 1; j >= Math.max(0, first - MAX_QUESTION_DISTANCE); j--) {
+    if (!isBlank(rows[j]) && !isRule(rows[j])) return rows[j].trim();
+  }
+  return undefined;
+}
+
+/**
+ * The last numbered list on the screen (design: "Choice list recognition rules", rules 1–7):
+ * null when none is found, "rejected" when one is found but must get no card (multi-select).
+ */
+function numberedChoices(rows: readonly string[]): Choices | "rejected" | null {
+  let last = -1;
+  for (let i = rows.length - 1; i >= 0 && last < 0; i--) if (OPTION_ROW.test(rows[i])) last = i;
+  if (last < 0) return null;
+
+  const found: { n: number; text: string; selected: boolean; row: number }[] = [];
+  let expected = Number(OPTION_ROW.exec(rows[last])![2]);
+  let blanks = 0;
+  for (let j = last; j >= 0 && expected > 0; j--) {
+    if (isBlank(rows[j])) {
+      if (++blanks >= 2) break;
+      continue;
+    }
+    blanks = 0;
+    const m = OPTION_ROW.exec(rows[j]);
+    if (!m) continue; // descriptions and rules between options
+    if (Number(m[2]) !== expected) return null;
+    found.unshift({ n: expected, text: `${m[2]}. ${m[3].trim()}`, selected: Boolean(m[1]), row: j });
+    expected--;
+  }
+  if (expected !== 0 || found.length < 2) return null;
+  if (found.filter((o) => o.selected).length !== 1) return null;
+  if (found.some((o) => MULTI_SELECT.some((box) => o.text.slice(o.text.indexOf(" ") + 1).startsWith(box)))) return "rejected";
+  return {
+    numbered: true,
+    question: questionAbove(rows, found[0].row),
+    options: found.map(({ n, text, selected }) => ({ n, text, selected, freeText: isFreeText(text) })),
+  };
+}
+
+/** A menu without numbers above an `Enter to confirm` footer (design rule 8). */
+function unnumberedChoices(rows: readonly string[]): Choices | null {
+  let footer = -1;
+  for (let i = rows.length - 1; i >= 0 && footer < 0; i--) if (rows[i].includes("Enter to confirm")) footer = i;
+  if (footer < 0) return null;
+  let bottom = footer - 1;
+  while (bottom >= 0 && isBlank(rows[bottom])) bottom--;
+  if (bottom < 0 || footer - 1 - bottom > 2) return null;
+
+  let top = bottom;
+  while (top > 0 && !isBlank(rows[top - 1])) top--;
+  const cursors = [];
+  for (let j = top; j <= bottom; j++) if (CURSOR_ROW.test(rows[j])) cursors.push(j);
+  if (cursors.length !== 1) return null;
+
+  const cursor = cursors[0];
+  const column = CURSOR_ROW.exec(rows[cursor])![1].length;
+  const aligned = (j: number) => rows[j].length - rows[j].trimStart().length === column;
+  let first = cursor;
+  while (first > top && aligned(first - 1)) first--;
+  let end = cursor;
+  while (end < bottom && aligned(end + 1)) end++;
+  if (end !== bottom) return null;
+  const count = end - first + 1;
+  if (count < 2 || count > 9) return null;
+
+  const options: ChoiceOption[] = [];
+  for (let j = first; j <= end; j++) {
+    const text = j === cursor ? CURSOR_ROW.exec(rows[j])![2].trim() : rows[j].trim();
+    options.push({ n: j - first + 1, text, selected: j === cursor, freeText: isFreeText(text) });
+  }
+  return { numbered: false, question: questionAbove(rows, first), options };
+}
+
+/**
+ * The choice list at the bottom of the visible rows (trailing spaces removed), or null when the
+ * rows hold none the answer card can answer ("Answer card for numbered choices").
+ */
+export function parseChoices(rows: readonly string[]): Choices | null {
+  const numbered = numberedChoices(rows);
+  if (numbered === "rejected") return null; // a multi-select list never falls back to the menu rule
+  return numbered ?? unnumberedChoices(rows);
+}
+
+/**
+ * The `key` values an answer sends, in order: the number key for a numbered list ("Answer an
+ * option with its number key"); for a menu without numbers, `down` or `up` from the `❯` option to
+ * option `n`, then `enter` ("Answer an unnumbered menu with arrow keys").
+ */
+export function answerKeys(c: Choices, n: number): string[] {
+  if (c.numbered) return [String(n)];
+  const at = c.options.find((o) => o.selected)?.n ?? 1;
+  const step = n > at ? "down" : "up";
+  return [...Array.from({ length: Math.abs(n - at) }, () => step), "enter"];
+}
+// ---------- reading view redraw ----------
+
+/** A line's identity for redraws: its text and styles. */
+export function lineKey(line: ReadLine): string {
+  return JSON.stringify(line.runs);
+}
+
+/**
+ * For each new line, the index of an identical old line whose DOM node can be kept, or -1. Old lines
+ * are matched in place, or shifted up when the scrollback limit dropped lines from the top.
+ */
+export function reuseLines(prev: readonly string[], next: readonly string[]): number[] {
+  let shift = 0;
+  if (next.length > 0 && prev[0] !== next[0]) {
+    const s = prev.indexOf(next[0]!);
+    if (s > 0 && (next.length < 2 || prev[s + 1] === next[1] || s + 1 >= prev.length)) shift = s;
+  }
+  return next.map((key, i) => (prev[i + shift] === key ? i + shift : -1));
+}
+
+/** A tap that did not move clicks the tapped cell, only while mouse input goes to the program. */
+export function tapEvents(t: { moved: boolean; reporting: boolean; reading: boolean; cell: { col: number; row: number } | null }): MouseEvent[] {
+  if (t.moved) return [];
+  return clickEvents(mouseAllowed(t.reporting, t.reading), t.cell, "left");
+}
+
+/**
+ * Send `steps` one after another, each only after the previous result has `ok: true`; stop at the
+ * first failure or once `current()` is false (another session was opened). Returns the last
+ * result, or null when nothing was sent ("Answer an unnumbered menu with arrow keys").
+ */
+export async function sendSteps<T>(steps: readonly T[], send: (step: T) => Promise<ResultFrame>, current: () => boolean): Promise<ResultFrame | null> {
+  let last: ResultFrame | null = null;
+  for (const step of steps) {
+    if (!current()) break;
+    last = await send(step);
+    if (!last.ok) break;
+  }
+  return last;
 }

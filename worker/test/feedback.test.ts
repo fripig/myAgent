@@ -43,3 +43,20 @@ test("Key buttons offered: exactly up, down, tab, enter, esc, end", () => {
   const keys = [...html.matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(keys, ["up", "down", "tab", "enter", "esc", "end"]);
 });
+
+test("Answer is acknowledged with the option's button label", () => {
+  assert.deepEqual(actionFeedback("key", "4", ok, "4. No"), { kind: "ok", text: "已送出 4. No" });
+});
+
+test("long option label is cut to 30 characters", () => {
+  assert.deepEqual(actionFeedback("key", "2", ok, "2. Yes, and always allow access to /tmp/csr-test from this project"), {
+    kind: "ok",
+    text: "已送出 2. Yes, and always allow acces…",
+  });
+  // exactly 30 characters: no ellipsis
+  assert.deepEqual(actionFeedback("key", "enter", ok, "123456789012345678901234567890"), { kind: "ok", text: "已送出 123456789012345678901234567890" });
+});
+
+test("a failed answer shows the error, not the label", () => {
+  assert.deepEqual(actionFeedback("key", "4", { type: "result", id: "k1", ok: false, error: "hc_failed", detail: "timed out" }, "4. No"), { kind: "error", text: "hc_failed: timed out" });
+});

@@ -165,7 +165,9 @@ export class TermWatcher {
     if (lease.ended) return;
     const out = Buffer.concat(lease.pending);
     lease.pending = [];
-    if (out.length === 0 && !lease.sizeChanged) return;
+    // The first frame always carries the first paint: before it, a size change alone waits (the
+    // first frame reports the latest size anyway).
+    if (out.length === 0 && (!lease.sizeChanged || lease.seq === 0)) return;
     lease.sizeChanged = false;
     const parts: Buffer[] = [];
     for (let at = 0; at < out.length; at += LIMITS.termMaxBytes) parts.push(out.subarray(at, at + LIMITS.termMaxBytes));

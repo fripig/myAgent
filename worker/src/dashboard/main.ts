@@ -7,12 +7,21 @@ import {
   PENDING_FEEDBACK,
   PREFS_KEY,
   actionFeedback,
+  answerKeys,
+  parseChoices,
+  sendSteps,
+  type ChoiceOption,
+  type Choices,
   applyFrame,
   applyTermFrame,
   cellAt,
   clickEvents,
   mouseButton,
   scrollSteps,
+  lineKey,
+  reuseLines,
+  tapEvents,
+  type ReadLine,
   mouseAllowed,
   stepEvents,
   wheelInput,
@@ -128,7 +137,16 @@ function connect() {
   };
 }
 
-function cmd(host: string, action: string, extra: { target?: string; text?: string; key?: string; mouse?: MouseEvent } = {}): Promise<ResultFrame> {
+function cmd(
+  host: string,
+  action: string,
+  extra: {
+    target?: string;
+    text?: string;
+    key?: string;
+    mouse?: MouseEvent;
+  } = {},
+): Promise<ResultFrame> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -332,6 +350,62 @@ function renderPanel() {
   for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh")) {
     el.disabled = !online;
   }
+  renderAnswer();
+}
+
+// ---------- answer card ("Answer card for numbered choices") ----------
+
+/** Sessions (`host/address`) with an answer in flight: their card's buttons stay disabled. */
+const answering = new Set<string>();
+const sessionKey = (s: { host: string; address: string }) => `${s.host}/${s.address}`;
+/** The options the card's buttons were built for, so a frame that changes nothing keeps them. */
+let answerShown = "";
+
+function renderAnswer() {
+  const card = $("answer");
+  const r = currentRow();
+  const choices = selected && r?.status === "blocked" && screen ? parseChoices(screen.visibleRows()) : null;
+  const options = choices?.options.filter((o) => !o.freeText) ?? [];
+  if (!choices || options.length === 0) {
+    card.hidden = true;
+    answerShown = "";
+    return;
+  }
+  card.hidden = false;
+  $("answer-q").textContent = choices.question ?? r?.statusMsg ?? "";
+  const box = $("answer-options");
+  const shown = JSON.stringify(choices);
+  if (shown !== answerShown) {
+    answerShown = shown;
+    box.replaceChildren(
+      ...options.map((o) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = o.text;
+        if (o.selected) b.setAttribute("aria-current", "true");
+        b.onclick = () => void answer(choices, o);
+        return b;
+      }),
+    );
+  }
+  const online = Boolean(r?.online) && ws?.readyState === WebSocket.OPEN;
+  const busy = selected ? answering.has(sessionKey(selected)) : false;
+  for (const b of box.querySelectorAll("button")) b.disabled = !online || busy;
+}
+
+/** Send the answer's keys one after another (`runSteps`); the first failure ends it and shows its error. */
+async function answer(choices: Choices, o: ChoiceOption) {
+  if (!selected) return;
+  const key = sessionKey(selected);
+  if (answering.has(key)) return;
+  answering.add(key);
+  renderAnswer();
+  try {
+    await runSteps("key", answerKeys(choices, o.n).map((k) => ({ key: k })), o.text);
+  } finally {
+    answering.delete(key);
+    renderAnswer();
+  }
 }
 
 function showError(r: ResultFrame) {
@@ -400,28 +474,43 @@ function scheduleReading() {
   }, READ_REDRAW_MS);
 }
 
+/** The keys of the lines the reading view shows now, one per child element. */
+let readKeys: string[] = [];
+
 function renderReading() {
   const view = $("read-view");
   view.style.fontSize = `${readFontPx()}px`;
-  const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+  const pin = atBottom(view);
+  const lines = readingLines(screen?.readLines() ?? []);
+  const keys = lines.map(lineKey);
+  // Keep the nodes of unchanged lines; build only new or changed ones.
+  const old = [...view.children];
+  if (old.length !== readKeys.length) readKeys = [];
+  const reuse = reuseLines(readKeys, keys);
   const frag = document.createDocumentFragment();
-  for (const line of readingLines(screen?.readLines() ?? [])) {
-    const div = document.createElement("div");
-    for (const r of line.runs) {
-      const span = document.createElement("span");
-      span.textContent = r.text; // terminal text is never parsed as HTML
-      if (r.fg) span.style.color = r.fg;
-      if (r.bg) span.style.backgroundColor = r.bg;
-      if (r.bold) span.style.fontWeight = "700";
-      if (r.italic) span.style.fontStyle = "italic";
-      if (r.underline) span.style.textDecoration = "underline";
-      div.append(span);
-    }
-    if (line.runs.length === 0) div.append(document.createElement("br"));
-    frag.append(div);
-  }
+  lines.forEach((line, i) => {
+    const keep = reuse[i]!;
+    frag.append(keep >= 0 ? old[keep]! : lineNode(line));
+  });
   view.replaceChildren(frag);
-  if (atBottom) view.scrollTop = view.scrollHeight;
+  readKeys = keys;
+  if (pin) view.scrollTop = view.scrollHeight;
+}
+
+function lineNode(line: ReadLine): HTMLElement {
+  const div = document.createElement("div");
+  for (const r of line.runs) {
+    const span = document.createElement("span");
+    span.textContent = r.text; // terminal text is never parsed as HTML
+    if (r.fg) span.style.color = r.fg;
+    if (r.bg) span.style.backgroundColor = r.bg;
+    if (r.bold) span.style.fontWeight = "700";
+    if (r.italic) span.style.fontStyle = "italic";
+    if (r.underline) span.style.textDecoration = "underline";
+    div.append(span);
+  }
+  if (line.runs.length === 0) div.append(document.createElement("br"));
+  return div;
 }
 
 function renderFontButtons() {
@@ -554,7 +643,12 @@ function wireScreenInput() {
   el.addEventListener("contextmenu", (e) => reporting() && e.preventDefault(), capture);
 
   // Touch: a tap clicks, a vertical swipe scrolls one row per row of movement.
-  let touch: { cell: { col: number; row: number } | null; lastY: number; acc: number; moved: boolean } | null = null;
+  let touch: {
+    cell: { col: number; row: number } | null;
+    lastY: number;
+    acc: number;
+    moved: boolean;
+  } | null = null;
   el.addEventListener(
     "touchstart",
     (e) => {
@@ -596,9 +690,16 @@ function wireScreenInput() {
     (e) => {
       const t = touch;
       touch = null;
-      if (!t || t.moved || !reporting()) return;
+      if (!t) return;
+      const events = tapEvents({
+        moved: t.moved,
+        reporting: Boolean(screen?.mouseReporting()),
+        reading,
+        cell: t.cell,
+      });
+      if (events.length === 0) return;
       e.preventDefault(); // no synthesized mouse events: the tap is sent once, here
-      sendMouse(clickEvents(true, t.cell, "left"));
+      sendMouse(events);
     },
     capture,
   );
@@ -621,6 +722,7 @@ function onTerm(f: TermFrame) {
   s.write(termBytes(f.data), () => {
     if (pin) area.scrollTop = area.scrollHeight;
     scheduleReading();
+    renderAnswer();
   });
   termState = step.next;
 }
@@ -631,6 +733,7 @@ function select(host: string, address: string) {
   termState = null;
   screen?.term.reset();
   $("read-view").replaceChildren(); // no text from the previous session
+  readKeys = [];
   showError({ type: "result", id: "", ok: true, data: null });
   feedbackSeq++;
   showFeedback("none");
@@ -649,16 +752,29 @@ function showFeedback(kind: "pending" | "ok" | "error" | "none", text = "") {
 }
 
 async function act(action: "key" | "send" | "interrupt", extra: { key?: string; text?: string } = {}) {
+  return runSteps(action, [extra]); // the live screen shows the result
+}
+
+/**
+ * Send one or more commands of `action` to the selected session through `sendSteps`, with one
+ * feedback line for all of them: `送出中…`, then the last result (labelled `answerLabel` for an answer).
+ */
+async function runSteps(action: "key" | "send" | "interrupt", steps: { key?: string; text?: string }[], answerLabel?: string) {
   if (!selected) return false;
+  const { host, address } = selected;
   const seq = ++feedbackSeq; // a newer action's feedback replaces an older one
   showFeedback("pending", PENDING_FEEDBACK);
-  const r = await cmd(selected.host, action, { target: selected.address, ...extra });
-  if (seq === feedbackSeq) {
-    const fb = actionFeedback(action, extra.key, r);
+  const last = await sendSteps(
+    steps,
+    (extra) => cmd(host, action, { target: address, ...extra }),
+    () => selected?.host === host && selected.address === address,
+  );
+  if (last && seq === feedbackSeq) {
+    const fb = actionFeedback(action, steps.at(-1)?.key, last, answerLabel);
     showFeedback(fb.kind, fb.text);
     if (fb.kind === "ok") feedbackTimer = setTimeout(() => showFeedback("none"), FEEDBACK_CLEAR_MS);
   }
-  return r.ok; // the live screen shows the result
+  return last?.ok ?? false;
 }
 
 // ---------- create and close ----------

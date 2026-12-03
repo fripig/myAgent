@@ -138,6 +138,16 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
 .feedback[data-kind="pending"] { color: var(--muted); }
 .feedback[data-kind="error"] { color: var(--danger); font-family: var(--mono); }
 
+.answer { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.answer-q { margin: 0 0 8px; font-weight: 600; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-options { display: flex; flex-direction: column; gap: 6px; }
+.answer-options button {
+  width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; text-align: left;
+  border: 1px solid var(--line); background: var(--surface); color: inherit; font-size: 15px; cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.answer-options button[aria-current="true"] { border-color: var(--accent); }
+.answer-options button:disabled { opacity: 0.5; cursor: default; }
 .keys { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .keys button {
   min-width: 44px; height: 40px; padding: 0 10px; border-radius: 8px;
