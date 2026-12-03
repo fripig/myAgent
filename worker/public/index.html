@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101418" />
+    <title>Claude sessions</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Claude sessions</h1>
+      <span id="conn" class="conn" data-state="connecting">連線中</span>
+    </header>
+
+    <main class="layout">
+      <section class="list" aria-label="Sessions">
+        <div id="needs" class="needs" hidden>
+          <h2>需要輸入 <span id="needs-count" class="count"></span></h2>
+          <ul id="needs-list" class="rows"></ul>
+        </div>
+        <div id="hosts"></div>
+        <p id="empty" class="empty">等待主機回報…</p>
+      </section>
+
+      <section id="panel" class="panel" hidden aria-label="Session">
+        <div class="panel-head">
+          <button id="back" class="ghost" type="button" aria-label="返回列表">←</button>
+          <div class="panel-title">
+            <strong id="p-label"></strong>
+            <span id="p-meta" class="meta"></span>
+          </div>
+          <button id="refresh" class="ghost" type="button" aria-label="重新讀取畫面">↻</button>
+        </div>
+        <p id="p-offline" class="offline-note" hidden>這台主機目前離線，無法操作。</p>
+        <p id="p-msg" class="status-msg" hidden></p>
+        <pre id="screen" class="screen" tabindex="0"></pre>
+        <p id="p-error" class="error" role="status" hidden></p>
+        <p id="p-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+        <div class="keys" role="group" aria-label="按鍵">
+          <button type="button" data-key="1">1</button>
+          <button type="button" data-key="2">2</button>
+          <button type="button" data-key="3">3</button>
+          <button type="button" data-key="4">4</button>
+          <button type="button" data-key="up" aria-label="上">↑</button>
+          <button type="button" data-key="down" aria-label="下">↓</button>
+          <button type="button" data-key="tab" aria-label="Tab">⇥</button>
+          <button type="button" data-key="enter" aria-label="Enter">⏎</button>
+          <button type="button" data-key="esc" class="muted">Esc</button>
+          <details class="more">
+            <summary>5–9</summary>
+            <button type="button" data-key="5">5</button>
+            <button type="button" data-key="6">6</button>
+            <button type="button" data-key="7">7</button>
+            <button type="button" data-key="8">8</button>
+            <button type="button" data-key="9">9</button>
+          </details>
+        </div>
+        <form id="prompt-form" class="prompt">
+          <textarea id="prompt" rows="2" maxlength="4000" placeholder="輸入 prompt…" aria-label="Prompt"></textarea>
+          <div class="prompt-actions">
+            <button id="interrupt" type="button" class="danger">中斷</button>
+            <button id="send" type="submit" class="primary">送出</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,236 @@
+// The connection loop: one outbound WebSocket to the hub, one `hc events` follower, periodic snapshots.
+
+import { createInterface } from "node:readline";
+import type { ChildProcess } from "node:child_process";
+import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
+import { handleCmd } from "./allowlist.ts";
+import { ScreenWatcher } from "./watch.ts";
+import { Backoff, BACKOFF_RESET_AFTER_MS } from "./backoff.ts";
+import type { Hc, HcTerminalRecord } from "./hc.ts";
+import { StatusTracker, realClock, type Clock } from "./status.ts";
+import { isLocal } from "./terminals.ts";
+
+export const SNAPSHOT_INTERVAL_MS = 60_000;
+export const EVENTS_RESTART_MS = 2000;
+/** Coalesce snapshot refreshes triggered by unknown terminals. */
+export const REFRESH_DEBOUNCE_MS = 1000;
+
+export interface AgentConfig {
+  /** wss://<worker host>/agent */
+  hubUrl: string;
+  /** This host's bearer token (one entry of the Worker's AGENT_TOKENS). */
+  token: string;
+  /** Cloudflare Access service token; omitted only for local `wrangler dev`. */
+  accessClientId?: string;
+  accessClientSecret?: string;
+}
+
+/** The subset of the WebSocket API the agent uses (Node's global WebSocket satisfies it). */
+export interface WsLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: unknown) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+}
+
+export interface EventsProcess {
+  onLine(cb: (line: string) => void): void;
+  onExit(cb: () => void): void;
+  kill(): void;
+}
+
+export interface AgentDeps {
+  config: AgentConfig;
+  hc: Hc;
+  connect(url: string, headers: Record<string, string>): WsLike;
+  startEvents(): EventsProcess;
+  clock?: Clock;
+  backoff?: Backoff;
+  log?: (msg: string) => void;
+}
+
+const OPEN = 1;
+
+export function eventsFromChild(child: ChildProcess): EventsProcess {
+  const rl = createInterface({ input: child.stdout! });
+  return {
+    onLine: (cb) => rl.on("line", cb),
+    onExit: (cb) => child.on("exit", cb),
+    kill: () => child.kill("SIGTERM"),
+  };
+}
+
+export class Agent {
+  private ws: WsLike | null = null;
+  private events: EventsProcess | null = null;
+  private timers = new Set<unknown>();
+  private connTimers = new Set<unknown>();
+  private refreshScheduled = false;
+  private stopped = false;
+  readonly tracker: StatusTracker;
+  private readonly clock: Clock;
+  private readonly backoff: Backoff;
+  private readonly log: (msg: string) => void;
+  private readonly deps: AgentDeps;
+  private readonly watcher: ScreenWatcher;
+
+  constructor(deps: AgentDeps) {
+    this.deps = deps;
+    this.clock = deps.clock ?? realClock;
+    this.backoff = deps.backoff ?? new Backoff();
+    this.log = deps.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
+    this.tracker = new StatusTracker((f) => this.sendFrame(f), () => this.scheduleRefresh(), this.clock);
+    this.watcher = new ScreenWatcher((t) => deps.hc.screen(t), (f) => this.sendFrame(f), this.clock);
+  }
+
+  start(): void {
+    this.startEvents();
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const h of [...this.timers, ...this.connTimers]) this.clock.clearTimeout(h);
+    this.timers.clear();
+    this.connTimers.clear();
+    this.tracker.dispose();
+    this.watcher.stop();
+    this.events?.kill();
+    this.ws?.close(1000, "agent stopping");
+  }
+
+  private later(set: Set<unknown>, fn: () => void, ms: number): void {
+    const h = this.clock.setTimeout(() => {
+      set.delete(h);
+      fn();
+    }, ms);
+    set.add(h);
+  }
+
+  private connect(): void {
+    if (this.stopped) return;
+    const { config } = this.deps;
+    const headers: Record<string, string> = { Authorization: `Bearer ${config.token}` };
+    if (config.accessClientId && config.accessClientSecret) {
+      headers["CF-Access-Client-Id"] = config.accessClientId;
+      headers["CF-Access-Client-Secret"] = config.accessClientSecret;
+    }
+    let ws: WsLike;
+    try {
+      ws = this.deps.connect(config.hubUrl, headers);
+    } catch (err) {
+      this.log(`connect threw: ${String(err)}`);
+      this.reconnectLater();
+      return;
+    }
+    this.ws = ws;
+    ws.onopen = () => {
+      this.log("connected to hub");
+      this.later(this.connTimers, () => this.backoff.reset(), BACKOFF_RESET_AFTER_MS);
+      void this.refreshSnapshot();
+      this.snapshotLoop();
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      const frame = parseFrame(ev.data);
+      if (frame?.type === "cmd") void this.onCmd(frame);
+    };
+    ws.onerror = () => {
+      // A close event always follows; reconnecting happens there.
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      // Leases belong to browsers behind this connection; they re-watch after reconnecting.
+      this.watcher.stop();
+      for (const h of this.connTimers) this.clock.clearTimeout(h);
+      this.connTimers.clear();
+      this.reconnectLater();
+    };
+  }
+
+  private reconnectLater(): void {
+    if (this.stopped) return;
+    const delay = this.backoff.next();
+    this.log(`hub connection closed; retrying in ${delay} ms`);
+    this.later(this.timers, () => this.connect(), delay);
+  }
+
+  private snapshotLoop(): void {
+    this.later(
+      this.connTimers,
+      () => {
+        void this.refreshSnapshot();
+        this.snapshotLoop();
+      },
+      SNAPSHOT_INTERVAL_MS,
+    );
+  }
+
+  private async onCmd(frame: CmdFrame): Promise<void> {
+    const result = await handleCmd(frame, this.deps.hc, this.watcher);
+    if (result) this.sendFrame(result);
+  }
+
+  private sendFrame(frame: Frame): void {
+    if (this.ws && this.ws.readyState === OPEN) this.ws.send(JSON.stringify(frame));
+  }
+
+  /** Rebuild the snapshot from `hc ls`, filling status detail for blocked terminals from `hc get`. */
+  async refreshSnapshot(): Promise<void> {
+    let records: HcTerminalRecord[];
+    try {
+      records = (await this.deps.hc.ls()).filter((r) => typeof r.address === "string" && isLocal(r.address));
+      records = await Promise.all(
+        records.map(async (r) => {
+          if (r.status !== "blocked") return r;
+          try {
+            const full = await this.deps.hc.get(r.address);
+            return { ...r, status: full.status ?? r.status };
+          } catch {
+            return r;
+          }
+        }),
+      );
+    } catch (err) {
+      this.log(`snapshot failed: ${String(err)}`);
+      return;
+    }
+    this.sendFrame(this.tracker.setSnapshot(records));
+  }
+
+  private scheduleRefresh(): void {
+    if (this.refreshScheduled) return;
+    this.refreshScheduled = true;
+    this.later(
+      this.timers,
+      () => {
+        this.refreshScheduled = false;
+        void this.refreshSnapshot();
+      },
+      REFRESH_DEBOUNCE_MS,
+    );
+  }
+
+  private startEvents(): void {
+    if (this.stopped) return;
+    const ev = this.deps.startEvents();
+    this.events = ev;
+    ev.onLine((line) => this.tracker.onEventLine(line));
+    ev.onExit(() => {
+      if (this.stopped || this.events !== ev) return;
+      this.log(`hc events exited; restarting in ${EVENTS_RESTART_MS} ms`);
+      this.later(
+        this.timers,
+        () => {
+          this.startEvents();
+          void this.refreshSnapshot();
+        },
+        EVENTS_RESTART_MS,
+      );
+    });
+  }
+}

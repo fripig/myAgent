@@ -1,0 +1,100 @@
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { verifyAccessJwt } from "../src/access.ts";
+import { AUD, TEAM, connectAgent, connectUi, makeJwt } from "./helpers.ts";
+
+describe("Browser access requires a valid Cloudflare Access identity", () => {
+  it("Request without Access JWT: 403, hub not reached", async () => {
+    const res = await SELF.fetch("https://hub.test/ws", { headers: { Upgrade: "websocket" } });
+    expect(res.status).toBe(403);
+  });
+
+  it("dashboard files are behind the same check", async () => {
+    expect((await SELF.fetch("https://hub.test/")).status).toBe(403);
+  });
+
+  it("a JWT for another audience, issuer, or an expired one is refused", async () => {
+    for (const claims of [{ aud: ["other"] }, { iss: "https://evil.cloudflareaccess.com" }, { exp: Math.floor(Date.now() / 1000) - 3600 }]) {
+      const res = await SELF.fetch("https://hub.test/ws", {
+        headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await makeJwt(claims) },
+      });
+      expect(res.status, JSON.stringify(claims)).toBe(403);
+    }
+  });
+
+  it("a tampered signature is refused", async () => {
+    const jwt = await makeJwt();
+    const [h, , s] = jwt.split(".");
+    const forged = btoa(JSON.stringify({ iss: `https://${TEAM}`, aud: [AUD], exp: 9e9 })).replace(/=+$/, "");
+    expect(await verifyAccessJwt(`${h}.${forged}.${s}`, TEAM, AUD)).toBe(false);
+  });
+
+  it("Request with valid Access JWT: the hub accepts the socket tagged ui", async () => {
+    const ui = await connectUi();
+    expect(ui.ws.readyState).toBe(WebSocket.OPEN);
+    ui.ws.close();
+  });
+});
+
+describe("Service token is limited to the agent path", () => {
+  // An Access service-token JWT carries common_name and no email claim.
+  const serviceJwt = () => makeJwt({ email: undefined, common_name: "abc.access" });
+
+  it("Service token cannot open the dashboard: /, /app.js and /ws get 403", async () => {
+    for (const path of ["/", "/app.js"]) {
+      const res = await SELF.fetch(`https://hub.test${path}`, { headers: { "Cf-Access-Jwt-Assertion": await serviceJwt() } });
+      expect(res.status, path).toBe(403);
+    }
+    const ws = await SELF.fetch("https://hub.test/ws", { headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await serviceJwt() } });
+    expect(ws.status).toBe(403);
+    expect(ws.webSocket).toBeNull();
+  });
+
+  it("a JWT with an empty email claim is refused on the dashboard too", async () => {
+    const res = await SELF.fetch("https://hub.test/", { headers: { "Cf-Access-Jwt-Assertion": await makeJwt({ email: "" }) } });
+    expect(res.status).toBe(403);
+  });
+
+  it("Service token still reaches the agent path: host id macmini", async () => {
+    const res = await SELF.fetch("https://hub.test/agent", {
+      headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await serviceJwt(), Authorization: "Bearer bbb" },
+    });
+    expect(res.status).toBe(101);
+    res.webSocket!.accept();
+    const ui = await connectUi();
+    await ui.next((f) => f.type === "agent" && f.host === "macmini" && f.online === true);
+    res.webSocket!.close();
+    ui.ws.close();
+  });
+});
+
+describe("Host agent connection requires a per-host bearer token", () => {
+  it("Agent connects with wrong token: 401", async () => {
+    const res = await SELF.fetch("https://hub.test/agent", {
+      headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await makeJwt(), Authorization: "Bearer wrong" },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("an agent without the Access JWT is refused before the token is looked at", async () => {
+    const res = await SELF.fetch("https://hub.test/agent", { headers: { Upgrade: "websocket", Authorization: "Bearer bbb" } });
+    expect(res.status).toBe(403);
+  });
+
+  it("Host id comes from the token: Bearer bbb is macmini", async () => {
+    const ui = await connectUi();
+    const mark = ui.frames.length;
+    const agent = await connectAgent("bbb");
+    expect(await ui.next((f) => f.type === "agent" && f.online === true, mark)).toEqual({ type: "agent", host: "macmini", online: true });
+    agent.ws.close();
+    ui.ws.close();
+  });
+
+  it("Non-WebSocket request to a socket path: 426", async () => {
+    const jwt = await makeJwt();
+    expect((await SELF.fetch("https://hub.test/ws", { headers: { "Cf-Access-Jwt-Assertion": jwt } })).status).toBe(426);
+    expect(
+      (await SELF.fetch("https://hub.test/agent", { headers: { "Cf-Access-Jwt-Assertion": jwt, Authorization: "Bearer bbb" } })).status,
+    ).toBe(426);
+  });
+});

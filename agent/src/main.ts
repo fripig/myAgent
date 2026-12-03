@@ -1,0 +1,58 @@
+// Entry point: `node src/main.ts [config path]`. Started by launchd (see launchd/).
+
+import { readFileSync, statSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Agent, eventsFromChild, type AgentConfig, type WsLike } from "./agent.ts";
+import { createHc, execRunner, spawnEvents } from "./hc.ts";
+
+const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
+
+interface FileConfig extends AgentConfig {
+  /** Path to herdr-core; default ~/.local/bin/herdr-core. */
+  hcPath?: string;
+}
+
+function fatal(msg: string): never {
+  console.error(msg);
+  process.exit(1);
+}
+
+export function loadConfig(path: string): FileConfig {
+  if (!existsSync(path)) fatal(`config not found: ${path}`);
+  const mode = statSync(path).mode & 0o777;
+  if (mode & 0o077) fatal(`config ${path} is readable by others (mode ${mode.toString(8)}); run: chmod 600 ${path}`);
+  let cfg: FileConfig;
+  try {
+    cfg = JSON.parse(readFileSync(path, "utf8")) as FileConfig;
+  } catch (err) {
+    fatal(`config ${path} is not valid JSON: ${String(err)}`);
+  }
+  if (typeof cfg.hubUrl !== "string" || typeof cfg.token !== "string" || cfg.token.length < 32) {
+    fatal("config needs hubUrl and a token of at least 32 characters");
+  }
+  const url = new URL(cfg.hubUrl);
+  const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  if (url.protocol !== "wss:" && !(url.protocol === "ws:" && local)) fatal("hubUrl must be wss:// (ws:// only for localhost)");
+  if (!local && !(cfg.accessClientId && cfg.accessClientSecret)) fatal("accessClientId and accessClientSecret are required for a remote hub");
+  return cfg;
+}
+
+const cfg = loadConfig(process.argv[2] ?? DEFAULT_CONFIG);
+const hcPath = cfg.hcPath ?? join(homedir(), ".local", "bin", "herdr-core");
+if (!existsSync(hcPath)) fatal(`herdr-core not found at ${hcPath}`);
+
+const agent = new Agent({
+  config: cfg,
+  hc: createHc(execRunner(hcPath)),
+  connect: (url, headers) => new WebSocket(url, { headers } as unknown as string[]) as unknown as WsLike,
+  startEvents: () => eventsFromChild(spawnEvents(hcPath)),
+});
+agent.start();
+
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    agent.stop();
+    setTimeout(() => process.exit(0), 200);
+  });
+}

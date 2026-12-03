@@ -1,0 +1,247 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Backoff } from "../src/backoff.ts";
+import { StatusTracker, type Clock } from "../src/status.ts";
+import { Agent, type EventsProcess, type WsLike } from "../src/agent.ts";
+import type { Hc, HcTerminalRecord } from "../src/hc.ts";
+import type { StatusFrame } from "../../shared/protocol.ts";
+
+class FakeClock implements Clock {
+  t = 0;
+  private seq = 0;
+  timers = new Map<number, { at: number; fn: () => void; ms: number }>();
+  delays: number[] = [];
+  now() {
+    return this.t;
+  }
+  setTimeout(fn: () => void, ms: number) {
+    const id = ++this.seq;
+    this.timers.set(id, { at: this.t + ms, fn, ms });
+    this.delays.push(ms);
+    return id;
+  }
+  clearTimeout(h: unknown) {
+    this.timers.delete(h as number);
+  }
+  advance(ms: number) {
+    const end = this.t + ms;
+    for (;;) {
+      const due = [...this.timers].filter(([, v]) => v.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      this.timers.delete(due[0]);
+      this.t = due[1].at;
+      due[1].fn();
+    }
+    this.t = end;
+  }
+}
+
+test("Outbound connection with reconnect: backoff is 1 s, 2 s, 4 s … capped at 30 s, each within ±20%", () => {
+  const exact = new Backoff(() => 0.5); // factor 1.0
+  assert.deepEqual(Array.from({ length: 7 }, () => exact.next()), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  const low = new Backoff(() => 0);
+  const high = new Backoff(() => 1);
+  assert.deepEqual([low.next(), low.next(), low.next()], [800, 1600, 3200]);
+  assert.deepEqual([high.next(), high.next(), high.next()], [1200, 2400, 4800]);
+  for (let i = 0; i < 200; i++) {
+    const b = new Backoff();
+    const [a, c, d] = [b.next(), b.next(), b.next()];
+    assert.ok(a >= 800 && a <= 1200 && c >= 1600 && c <= 2400 && d >= 3200 && d <= 4800);
+  }
+});
+
+function failingWs(): WsLike {
+  const ws: WsLike = { readyState: 3, send() {}, close() {}, onopen: null, onmessage: null, onclose: null, onerror: null };
+  queueMicrotask(() => {
+    ws.onerror?.({});
+    ws.onclose?.({});
+  });
+  return ws;
+}
+
+const quietEvents = (): EventsProcess => ({ onLine() {}, onExit() {}, kill() {} });
+const emptyHc = { ls: async () => [] } as unknown as Hc;
+
+test("Outbound connection with reconnect: three failed attempts wait about 1 s, 2 s, 4 s", async () => {
+  const clock = new FakeClock();
+  const headersSeen: Record<string, string>[] = [];
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32), accessClientId: "id", accessClientSecret: "secret" },
+    hc: emptyHc,
+    connect: (_url, headers) => {
+      headersSeen.push(headers);
+      return failingWs();
+    },
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setImmediate(r));
+    clock.advance(clock.delays.at(-1)!);
+  }
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(clock.delays.slice(0, 3), [1000, 2000, 4000]);
+  assert.equal(headersSeen.length, 4);
+  assert.deepEqual(headersSeen[0], {
+    Authorization: `Bearer ${"t".repeat(32)}`,
+    "CF-Access-Client-Id": "id",
+    "CF-Access-Client-Secret": "secret",
+  });
+  agent.stop();
+});
+
+const lsFixture = JSON.parse(readFileSync(new URL("./fixtures/hc-ls-waiting.json", import.meta.url), "utf8"))
+  .terminals as HcTerminalRecord[];
+const eventLines = readFileSync(new URL("./fixtures/hc-events-waiting.jsonl", import.meta.url), "utf8").trim().split("\n");
+
+test("Throttled status streaming of local terminals: remote terminals are not in the snapshot", () => {
+  const tracker = new StatusTracker(() => {}, () => {}, new FakeClock());
+  const snap = tracker.setSnapshot(lsFixture);
+  const addresses = snap.terminals.map((t) => t.address).sort();
+  assert.deepEqual(addresses, ["t2", "t4x"]);
+});
+
+test("Throttled status streaming of local terminals: 50 events in one second give at most one status frame", () => {
+  const clock = new FakeClock();
+  const sent: StatusFrame[] = [];
+  const tracker = new StatusTracker((f) => sent.push(f), () => {}, clock);
+  tracker.setSnapshot([{ address: "t4x", agent: "claude-code", state: "live", status: "working", turn: 5 }]);
+  clock.advance(1000); // the snapshot itself counts as the last send
+  const ev = (status: object) =>
+    JSON.stringify({ params: { type: "status", terminal: "t4x", data: { status } } });
+  for (let i = 0; i < 50; i++) {
+    clock.advance(10);
+    if (i === 20) tracker.onEventLine(ev({ app: "claude-code", kind: "permission", msg: "approve Bash: ls", state: "blocked" }));
+    else if (i < 20) tracker.onEventLine(ev({ app: "claude-code", state: "working" }));
+    else tracker.onEventLine(JSON.stringify({ params: { type: "turn", terminal: "t4x", data: { turn: 6 + i, state: "blocked" } } }));
+  }
+  clock.advance(1000);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.terminal.status, "blocked");
+  assert.equal(sent[0]!.terminal.statusMsg, "approve Bash: ls");
+});
+
+test("Throttled status streaming of local terminals: the merge example from the captured hc events lines", () => {
+  const clock = new FakeClock();
+  const sent: StatusFrame[] = [];
+  const tracker = new StatusTracker((f) => sent.push(f), () => assert.fail("t4x is known"), clock);
+  tracker.setSnapshot([{ address: "t4x", agent: "claude-code", name: "csr-test", state: "live", status: "working", turn: 5 }]);
+  // Captured stream: opening snapshot, status working, status blocked (approve Bash), turn, status idle.
+  for (const line of eventLines.slice(0, 3)) tracker.onEventLine(line);
+  clock.advance(1000);
+  assert.equal(sent.length, 1);
+  const t = sent[0]!.terminal;
+  assert.deepEqual(
+    { address: t.address, agent: t.agent, name: t.name, status: t.status, statusKind: t.statusKind, statusMsg: t.statusMsg },
+    { address: "t4x", agent: "claude-code", name: "csr-test", status: "blocked", statusKind: "permission", statusMsg: "approve Bash: mkdir -p sub2" },
+  );
+  // The rest of the stream: back to idle clears the approval detail.
+  for (const line of eventLines.slice(3)) tracker.onEventLine(line);
+  clock.advance(1000);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.terminal.status, "idle");
+  assert.equal(sent[1]!.terminal.statusMsg, undefined);
+});
+
+test("Throttled status streaming of local terminals: an unknown terminal triggers a snapshot refresh", () => {
+  let refreshes = 0;
+  const tracker = new StatusTracker(() => {}, () => refreshes++, new FakeClock());
+  tracker.setSnapshot([]);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t9", data: { status: { state: "working" } } } }));
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "macmini/t1", data: { status: { state: "working" } } } }));
+  assert.equal(refreshes, 1, "remote terminals are ignored, unknown local ones refresh");
+});
+
+test("Throttled status streaming of local terminals: hc events is restarted 2 s after it exits, with a fresh snapshot", async () => {
+  const clock = new FakeClock();
+  let starts = 0;
+  let exit: () => void = () => {};
+  let lsCalls = 0;
+  const agent = new Agent({
+    config: { hubUrl: "ws://127.0.0.1:1/agent", token: "t".repeat(32) },
+    hc: { ls: async () => (lsCalls++, []) } as unknown as Hc,
+    connect: () => failingWs(),
+    startEvents: () => {
+      starts++;
+      return { onLine() {}, onExit: (cb) => (exit = cb), kill() {} };
+    },
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  assert.equal(starts, 1);
+  exit();
+  clock.advance(1999);
+  assert.equal(starts, 1);
+  const before = lsCalls;
+  clock.advance(1);
+  assert.equal(starts, 2);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(lsCalls > before, "a fresh snapshot is taken");
+  agent.stop();
+});
+
+function openWs() {
+  const sent: Record<string, unknown>[] = [];
+  const ws: Omit<WsLike, "readyState"> & { readyState: number } = {
+    readyState: 0,
+    send: (d: string) => void sent.push(JSON.parse(d)),
+    close() {},
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  return { ws, sent };
+}
+
+test("Screen watch through the hub socket: frames go out, and leases end when the socket closes", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let reads = 0;
+  const hc = {
+    ls: async () => lsFixture,
+    get: async (t: string) => ({ address: t }),
+    screen: async () => {
+      reads++;
+      return "a\nb\n";
+    },
+  } as unknown as Hc;
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  await new Promise((r) => setImmediate(r));
+  ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "w1", host: "macbook", origin: "u1", action: "watch", target: "t4x" }) });
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(sent.some((f) => f.type === "result" && f.id === "w1" && f.ok === true));
+  clock.advance(500);
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent.filter((f) => f.type === "screen"), [{ type: "screen", origin: "u1", target: "t4x", seq: 1, full: ["a", "b"] }]);
+
+  ws.readyState = 3;
+  ws.onclose?.({});
+  const readsAtClose = reads;
+  clock.advance(2000);
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(reads, readsAtClose, "no screen reads after the hub socket closed");
+  agent.stop();
+});

@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHc, execRunner, hcEnv, trimRead, HcFailure, type HcRunner, type RunOutput } from "../src/hc.ts";
+
+const fixtures = new URL("./fixtures/", import.meta.url);
+
+function fakeRunner(reply: Partial<RunOutput> | ((args: string[]) => Partial<RunOutput>)) {
+  const calls: string[][] = [];
+  const run: HcRunner = async (args) => {
+    calls.push(args);
+    const r = typeof reply === "function" ? reply(args) : reply;
+    return { stdout: "", stderr: "", code: 0, timedOut: false, ...r };
+  };
+  return { run, calls };
+}
+
+test("ls parses terminals from hc ls --json", async () => {
+  const stdout = readFileSync(new URL("hc-ls-waiting.json", fixtures), "utf8");
+  const { run, calls } = fakeRunner({ stdout });
+  const terminals = await createHc(run).ls();
+  assert.deepEqual(calls, [["ls", "--json"]]);
+  assert.equal(terminals.find((t) => t.address === "t4x")?.status, "blocked");
+});
+
+test("send passes the prompt after -- so it can never become a flag", async () => {
+  const { run, calls } = fakeRunner({ stdout: "{}" });
+  await createHc(run).send("t4x", "--force");
+  assert.deepEqual(calls, [["send", "--json", "t4x", "--", "--force"]]);
+});
+
+test("keys, interrupt, get and read use fixed argv shapes", async () => {
+  const { run, calls } = fakeRunner({ stdout: "{}" });
+  const hc = createHc(run);
+  await hc.keys("t4x", "1");
+  await hc.interrupt("t4x");
+  await hc.get("t4x");
+  await hc.read("t4x");
+  assert.deepEqual(calls, [
+    ["keys", "--json", "t4x", "1"],
+    ["interrupt", "--json", "t4x"],
+    ["get", "--json", "t4x"],
+    ["read", "--lines", "160", "t4x"],
+  ]);
+});
+
+test("hc failures are reported, not fatal: non-zero exit becomes hc_failed with stderr cut to 500 characters", async () => {
+  const { run } = fakeRunner({ code: 2, stderr: "x".repeat(2000) });
+  await assert.rejects(createHc(run).read("t4x"), (err: unknown) => {
+    assert.ok(err instanceof HcFailure);
+    assert.equal(err.code, "hc_failed");
+    assert.equal(err.detail.length, 500);
+    return true;
+  });
+});
+
+test("hc failures are reported, not fatal: a hanging hc is killed at the timeout and later calls still work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-hc-"));
+  const slow = join(dir, "hc");
+  writeFileSync(slow, '#!/bin/sh\nif [ "$1" = read ]; then sleep 5; fi\necho \'{"terminals":[]}\'\n');
+  chmodSync(slow, 0o755);
+  const hc = createHc(execRunner(slow), 200);
+  const started = Date.now();
+  await assert.rejects(hc.read("t4x"), (err: unknown) => err instanceof HcFailure && /timed out/.test(err.detail));
+  assert.ok(Date.now() - started < 2000, "killed well before the 5 s sleep ends");
+  assert.deepEqual(await hc.ls(), []);
+});
+
+test("Read output bounds: 5,000 lines are cut to the last 200", () => {
+  const text = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+  const out = trimRead(text);
+  const lines = out.trimEnd().split("\n");
+  assert.equal(lines.length, 200);
+  assert.equal(lines[0], "line 4801");
+  assert.equal(lines.at(-1), "line 5000");
+});
+
+test("Read output bounds: output is cut to 64 KiB on a character boundary", () => {
+  const text = "許".repeat(40_000); // 3 bytes each, one line
+  const out = trimRead(text);
+  assert.ok(Buffer.byteLength(out, "utf8") <= 64 * 1024);
+  assert.ok(/^許+$/.test(out), "no broken characters at the cut");
+});
+
+test("hc runs without HC_* variables", () => {
+  const env = hcEnv({ HC_TERMINAL_ID: "t4w", HC_SCOPE: "x", PATH: "/bin", HOME: "/h" });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/h" });
+});
+
+test("events is not callable through the one-shot wrapper", async () => {
+  const { run, calls } = fakeRunner({ stdout: "{}" });
+  // @ts-expect-error -- only the typed methods exist; there is no generic call surface
+  assert.equal(createHc(run).events, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test("screen reads only the visible screen: hc read <t> without --lines", async () => {
+  const { run, calls } = fakeRunner({ stdout: "a\nb\n" });
+  const hc = createHc(run, 1000);
+  assert.equal(await hc.screen("t4x"), "a\nb\n");
+  assert.deepEqual(calls, [["read", "t4x"]]);
+});

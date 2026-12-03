@@ -1,0 +1,37 @@
+{
+  "hidden_finished": 11,
+  "machines": [
+    {
+      "name": "macmini",
+      "state": "connected"
+    }
+  ],
+  "terminals": [
+    {
+      "address": "t2",
+      "agent": "zsh",
+      "cwd": "/Users/example/project",
+      "state": "live",
+      "turn": 0,
+      "where": "example-workspace / 1"
+    },
+    {
+      "address": "t4x",
+      "agent": "claude-code",
+      "cwd": "/tmp/csr-test",
+      "name": "csr-test",
+      "state": "live",
+      "status": "blocked",
+      "turn": 6
+    },
+    {
+      "address": "macmini/t1",
+      "agent": "claude-code",
+      "cwd": "/Users/example/project",
+      "state": "live",
+      "status": "done",
+      "turn": 14,
+      "where": "example-workspace / 1"
+    }
+  ]
+}
