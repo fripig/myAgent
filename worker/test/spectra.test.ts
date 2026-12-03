@@ -17,7 +17,14 @@ import {
   spectraHeader,
   SPECTRA_PREFS_KEY,
 } from "../src/dashboard/spectra.ts";
+import { clockTime } from "../src/dashboard/model.ts";
 import type { SpectraChange, SpectraData } from "../../shared/protocol.ts";
+
+test("更新於 time is HH:MM:SS on a 0–23 clock", () => {
+  assert.equal(clockTime(new Date(2026, 11, 3, 0, 5, 0)), "00:05:00");
+  assert.equal(clockTime(new Date(2026, 11, 3, 9, 7, 3)), "09:07:03");
+  assert.equal(clockTime(new Date(2026, 11, 3, 23, 59, 59)), "23:59:59");
+});
 
 const ch = (name: string, createdAt: string | null = null, modifiedAt: number | null = null, proposer: string | null = null): SpectraChange => ({
   name,

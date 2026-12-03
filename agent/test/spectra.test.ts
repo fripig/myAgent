@@ -135,6 +135,25 @@ test("Scenario: Not a repository", async () => {
   await assert.rejects(listSpectra("/nowhere", tool), (e: unknown) => e instanceof SpectraFailure && e.detail === "not a git repository");
 });
 
+test("Scenario: Not a repository — reads no file", async () => {
+  const dir = await tempRoot();
+  await put(join(dir, ".spectra.yaml"), "spec_dir: docs/spectra\n");
+  await mkdir(join(dir, "docs/spectra/changes/add-x"), { recursive: true });
+  const { tool, calls } = fakeGit(null);
+  await assert.rejects(listSpectra(dir, tool), (e: unknown) => e instanceof SpectraFailure && e.detail === "not a git repository");
+  // Only the toplevel step ran: the common-dir step and every file read come after it.
+  assert.deepEqual(calls.map((c) => c.args), [["rev-parse", "--show-toplevel"]]);
+});
+
+test("a hung or flooding git is reported as such, not as a missing repository", async () => {
+  const out = { stdout: "", stderr: "", code: null, timedOut: false, overflow: false };
+  const hung: Tool = async () => ({ ...out, timedOut: true });
+  const flood: Tool = async () => ({ ...out, overflow: true });
+  await assert.rejects(listSpectra("/d", hung), (e: unknown) => e instanceof SpectraFailure && e.detail === "git timed out after 12000 ms");
+  await assert.rejects(listSpectra("/d", flood), (e: unknown) => e instanceof SpectraFailure && e.detail === "git output exceeded 1048576 bytes");
+  await assert.rejects(readSpectraDoc("/d", "active/a/proposal.md", hung), (e: unknown) => e instanceof SpectraFailure && e.detail === "git timed out after 12000 ms");
+});
+
 test("Scenario: Worktree finds the main repository's parked changes", async () => {
   const main = await tempRoot();
   const wt = join(main, ".claude/worktrees/a");

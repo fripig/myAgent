@@ -42,6 +42,7 @@ import {
 import {
   PENDING_FEEDBACK,
   PREFS_KEY,
+  clockTime,
   actionFeedback,
   answerKeys,
   parseChoices,
@@ -1010,7 +1011,7 @@ async function loadIssues() {
   if (data) {
     v.data = data;
     v.error = undefined;
-    v.fetchedAt = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+    v.fetchedAt = clockTime(new Date());
     v.collapsed ??= new Set([data.board.done]);
   } else {
     v.error = r.ok ? "issues_failed: unexpected reply" : errorText(r);
@@ -1242,7 +1243,7 @@ async function loadSpectra() {
   if (data) {
     v.data = data;
     v.error = undefined;
-    v.fetchedAt = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+    v.fetchedAt = clockTime(new Date());
     if (v.proposer !== null && !proposersOf(data).includes(v.proposer)) v.proposer = null;
   } else {
     v.error = r.ok ? "spectra_failed: unexpected reply" : errorText(r);

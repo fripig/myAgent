@@ -143,6 +143,9 @@ async function readText(path: string): Promise<string | undefined> {
 /** Root and common dir from the two fixed git steps, spec dir from `.spectra.yaml`. */
 export async function locateSpectra(dir: string, tool: Tool): Promise<SpectraPlace> {
   const top = await tool(...TOOL_STEPS.root, dir);
+  // Same wording as `issues` for a git that hangs or floods its output.
+  if (top.timedOut) throw new SpectraFailure(`git timed out after ${LIMITS.toolTimeoutMs} ms`);
+  if (top.overflow) throw new SpectraFailure(`git output exceeded ${LIMITS.toolMaxBytes} bytes`);
   const root = top.stdout.trim();
   if (top.code !== 0 || !root.startsWith("/")) throw new SpectraFailure("not a git repository");
   let common: string | undefined;

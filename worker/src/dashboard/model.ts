@@ -273,6 +273,11 @@ export function serializePrefs(o: ListOptions): string {
   return JSON.stringify({ v: 1, groupBy: o.groupBy, sortBy: o.sortBy, statuses: o.statuses, hosts: o.hosts, hideIdle: o.hideIdle, collapsed: o.collapsed });
 }
 
+/** `HH:MM:SS` on a 0–23 clock for 更新於 lines (`hour12: false` may give `24:05:00` after midnight). */
+export function clockTime(d: Date): string {
+  return d.toLocaleTimeString("zh-TW", { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 /** Reconnect delays for the page: 1 s doubling up to 30 s. */
 export function reconnectDelay(attempt: number): number {
   return Math.min(1000 * 2 ** attempt, 30_000);
