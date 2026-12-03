@@ -1,9 +1,44 @@
 // Dashboard page script, bundled to public/app.js by `npm run build:ui`.
 
 import "@xterm/xterm/css/xterm.css";
-import { ALLOWED_KEYS, LIMITS, parseFrame, type IssueItem, type IssuesData, type MouseEvent, type ResultFrame, type TermFrame } from "../../../shared/protocol.ts";
+import {
+  ALLOWED_KEYS,
+  LIMITS,
+  parseFrame,
+  SPECTRA_GROUPS,
+  type IssueItem,
+  type IssuesData,
+  type MouseEvent,
+  type ResultFrame,
+  type SpectraChange,
+  type SpectraData,
+  type SpectraGroup,
+  type TermFrame,
+} from "../../../shared/protocol.ts";
 import { createScreen, type Screen } from "./screen.ts";
 import { asIssuesData, groupIssues, issueSessionName, issuesHeader, sessionsForIssue } from "./issues.ts";
+import {
+  asSpectraData,
+  commandText,
+  dateLabel,
+  docRef,
+  filterChanges,
+  groupHeader,
+  parseMarkdown,
+  parseSpectraPrefs,
+  progressLabel,
+  progressStatus,
+  proposersOf,
+  serializeSpectraPrefs,
+  sortChanges,
+  SPECTRA_COMMANDS,
+  SPECTRA_PREFS_KEY,
+  SPECTRA_SORTS,
+  spectraHeader,
+  type Block,
+  type SpectraSort,
+  type Span,
+} from "./spectra.ts";
 import {
   PENDING_FEEDBACK,
   PREFS_KEY,
@@ -335,6 +370,15 @@ function currentRow(): Row | undefined {
 
 function renderPanel() {
   const panel = $("panel");
+  $("spectra").hidden = !spectraView;
+  if (spectraView) {
+    // The Spectra view takes the panel's place until ← returns to the session.
+    $("issues").hidden = true;
+    panel.hidden = true;
+    document.body.classList.add("has-panel");
+    renderSpectra();
+    return;
+  }
   $("issues").hidden = !issueView;
   if (issueView) {
     // The issue view takes the panel's place until ← returns to the session.
@@ -358,7 +402,7 @@ function renderPanel() {
   msg.hidden = !r?.statusMsg;
   msg.textContent = r?.statusMsg ?? "";
   $("p-offline").hidden = online;
-  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open")) {
+  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open, #spectra-open")) {
     el.disabled = !online;
   }
   renderAnswer();
@@ -740,6 +784,7 @@ function onTerm(f: TermFrame) {
 
 function select(host: string, address: string) {
   issueView = null;
+  spectraView = null;
   selected = { host, address };
   syncWatch(); // stops watching the previous session and starts watching this one
   termState = null;
@@ -1100,6 +1145,398 @@ function wireIssues() {
   };
 }
 
+// ---------- Spectra view ----------
+
+interface SpectraDocState {
+  name: string;
+  path: string;
+  ref: string;
+  seq: number;
+  loading: boolean;
+  text?: string;
+  error?: string;
+  /** False until the current text or error is in the DOM, so live updates do not rebuild it. */
+  rendered: boolean;
+}
+
+interface SpectraViewState {
+  host: string;
+  /** The session the view was opened from: `spectra`, `spectra-doc` and the prompt box belong to it. */
+  target: string;
+  seq: number;
+  loading: boolean;
+  data?: SpectraData;
+  fetchedAt?: string;
+  error?: string;
+  query: string;
+  proposer: string | null;
+  /** `<group>/<name>` of expanded changes. */
+  expanded: Set<string>;
+  /** Feedback of the last 複製名稱, by `<group>/<name>`. */
+  copied?: { key: string; text: string };
+  doc?: SpectraDocState;
+  /** The list's scroll position when a document was opened. */
+  listScroll: number;
+  /** Bumped on every change to what the list shows; the list is rebuilt only when it moved. */
+  rev: number;
+  renderedRev: number;
+  renderedOnline: boolean | null;
+}
+
+let spectraView: SpectraViewState | null = null;
+
+function loadSpectraPrefs() {
+  try {
+    return parseSpectraPrefs(localStorage.getItem(SPECTRA_PREFS_KEY));
+  } catch {
+    return parseSpectraPrefs(null);
+  }
+}
+
+let spectraPrefs = loadSpectraPrefs();
+
+function saveSpectraPrefs() {
+  try {
+    localStorage.setItem(SPECTRA_PREFS_KEY, serializeSpectraPrefs(spectraPrefs));
+  } catch {
+    // storage unavailable (private mode): the choice lasts for this page only
+  }
+}
+
+function spectraChanged(v: SpectraViewState) {
+  v.rev++;
+  renderSpectra();
+}
+
+function openSpectra() {
+  if (!selected) return;
+  issueView = null;
+  spectraView = {
+    host: selected.host,
+    target: selected.address,
+    seq: 0,
+    loading: false,
+    query: "",
+    proposer: null,
+    expanded: new Set(),
+    listScroll: 0,
+    rev: 0,
+    renderedRev: -1,
+    renderedOnline: null,
+  };
+  $<HTMLInputElement>("s-q").value = "";
+  $("spectra").scrollTop = 0;
+  void loadSpectra();
+}
+
+async function loadSpectra() {
+  const v = spectraView;
+  if (!v) return;
+  const seq = ++v.seq;
+  v.loading = true;
+  render();
+  const r = await cmd(v.host, "spectra", { target: v.target }, LIMITS.spectraResultTimeoutMs);
+  if (spectraView !== v || v.seq !== seq) return;
+  v.loading = false;
+  const data = r.ok ? asSpectraData(r.data) : undefined;
+  if (data) {
+    v.data = data;
+    v.error = undefined;
+    v.fetchedAt = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+    if (v.proposer !== null && !proposersOf(data).includes(v.proposer)) v.proposer = null;
+  } else {
+    v.error = r.ok ? "spectra_failed: unexpected reply" : errorText(r);
+  }
+  v.rev++;
+  render();
+}
+
+function openSpectraDoc(group: SpectraGroup, name: string, path: string) {
+  const v = spectraView;
+  if (!v) return;
+  v.listScroll = $("spectra").scrollTop;
+  v.doc = { name, path, ref: docRef(group, name, path), seq: 0, loading: false, rendered: false };
+  $("spectra").scrollTop = 0;
+  void loadSpectraDoc();
+}
+
+async function loadSpectraDoc() {
+  const v = spectraView;
+  const doc = v?.doc;
+  if (!v || !doc) return;
+  const seq = ++doc.seq;
+  doc.loading = true;
+  doc.rendered = false;
+  render();
+  const r = await cmd(v.host, "spectra-doc", { target: v.target, text: doc.ref }, LIMITS.spectraResultTimeoutMs);
+  if (spectraView !== v || v.doc !== doc || doc.seq !== seq) return;
+  doc.loading = false;
+  const text = r.ok && typeof (r.data as { text?: unknown } | null)?.text === "string" ? (r.data as { text: string }).text : undefined;
+  if (text !== undefined) {
+    doc.text = text;
+    doc.error = undefined;
+  } else {
+    doc.error = r.ok ? "spectra_failed: unexpected reply" : errorText(r);
+  }
+  doc.rendered = false;
+  render();
+}
+
+function closeSpectraDoc() {
+  const v = spectraView;
+  if (!v) return;
+  v.doc = undefined;
+  render();
+  $("spectra").scrollTop = v.listScroll;
+}
+
+/** Puts `/spectra-<command> <name>` in the session's prompt box without sending it. */
+function prepareCommand(text: string) {
+  spectraView = null;
+  render();
+  screen?.fit(); // the panel was hidden while the Spectra view was open
+  const box = $<HTMLTextAreaElement>("prompt");
+  box.value = text;
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+}
+
+function copyChangeName(v: SpectraViewState, key: string, name: string) {
+  const done = (text: string) => {
+    if (spectraView !== v) return;
+    v.copied = { key, text };
+    spectraChanged(v);
+    setTimeout(() => {
+      if (spectraView === v && v.copied?.key === key && v.copied.text === text) {
+        v.copied = undefined;
+        spectraChanged(v);
+      }
+    }, 2000);
+  };
+  if (!navigator.clipboard) {
+    done("無法複製");
+    return;
+  }
+  navigator.clipboard.writeText(name).then(
+    () => done("已複製"),
+    () => done("無法複製"),
+  );
+}
+
+function spanNodes(spans: Span[]): Node[] {
+  return spans.map((s) => (s.kind === "text" ? document.createTextNode(s.text) : el(s.kind === "bold" ? "strong" : "code", "", s.text)));
+}
+
+function blockNode(b: Block): HTMLElement {
+  switch (b.kind) {
+    case "heading": {
+      const h = el(`h${b.level}` as "h1", "");
+      h.append(...spanNodes(b.spans));
+      return h;
+    }
+    case "paragraph": {
+      const p = el("p", "");
+      p.append(...spanNodes(b.spans));
+      return p;
+    }
+    case "item": {
+      const row = el("div", "s-li");
+      row.style.paddingLeft = `${b.depth * 16}px`;
+      const text = el("span", "");
+      text.append(...spanNodes(b.spans));
+      row.append(el("span", "s-mark", b.checked === null ? "•" : b.checked ? "☑" : "☐"), text);
+      return row;
+    }
+    case "code": {
+      const pre = el("pre", "");
+      pre.append(el("code", "", b.lines.join("\n")));
+      return pre;
+    }
+    case "rule":
+      return el("hr", "");
+  }
+}
+
+function changeRow(v: SpectraViewState, group: SpectraGroup, c: SpectraChange): HTMLLIElement {
+  const key = `${group}/${c.name}`;
+  const open = v.expanded.has(key);
+  const li = el("li", "s-change");
+  const row = el("button", "s-row");
+  row.type = "button";
+  row.setAttribute("aria-expanded", String(open));
+  const progress = el("span", "s-progress", progressLabel(c.progress));
+  progress.dataset.status = progressStatus(c.progress);
+  const name = el("span", "s-name", c.name);
+  name.title = c.name;
+  row.append(name, progress);
+  if (c.proposer) row.append(el("span", "s-who", c.proposer));
+  const date = dateLabel(c, spectraPrefs.sort);
+  if (date) row.append(el("span", "s-date", date));
+  row.onclick = () => {
+    if (v.expanded.has(key)) v.expanded.delete(key);
+    else v.expanded.add(key);
+    spectraChanged(v);
+  };
+  li.append(row);
+  if (!open) return li;
+
+  const detail = el("div", "s-detail");
+  if (c.docs.length) {
+    const docs = el("div", "s-docs");
+    for (const path of c.docs) {
+      const b = el("button", "", path);
+      b.type = "button";
+      b.onclick = () => openSpectraDoc(group, c.name, path);
+      docs.append(b);
+    }
+    detail.append(docs);
+  }
+  const actions = el("div", "s-actions");
+  if (group !== "archived") {
+    for (const command of SPECTRA_COMMANDS) {
+      const b = el("button", "s-cmd", command);
+      b.type = "button";
+      b.setAttribute("aria-label", `在 prompt 填入 ${commandText(command, c.name)}`);
+      b.onclick = () => prepareCommand(commandText(command, c.name));
+      actions.append(b);
+    }
+  }
+  const copy = el("button", "", v.copied?.key === key ? v.copied.text : "複製名稱");
+  copy.type = "button";
+  copy.onclick = () => copyChangeName(v, key, c.name);
+  actions.append(copy);
+  detail.append(actions);
+  li.append(detail);
+  return li;
+}
+
+function renderSpectraList(v: SpectraViewState, data: SpectraData) {
+  const filtering = v.query.trim() !== "" || v.proposer !== null;
+  const people = proposersOf(data);
+  const who = $("s-proposers");
+  who.hidden = people.length < 2;
+  who.replaceChildren(
+    ...(people.length < 2 ? [] : [null, ...people]).map((p) => {
+      const b = el("button", "", p ?? "全部");
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(v.proposer === p));
+      b.onclick = () => {
+        v.proposer = p;
+        spectraChanged(v);
+      };
+      return b;
+    }),
+  );
+
+  const notes: string[] = [];
+  if (data.warning) notes.push(`.spectra.yaml 的 spec_dir 無法使用（${data.warning}），改用 openspec`);
+  if (data.truncated) notes.push(`change 太多，只列出前 ${LIMITS.maxSpectraChanges} 個`);
+  const notesBox = $("s-notes");
+  notesBox.hidden = notes.length === 0;
+  notesBox.replaceChildren(...notes.map((n) => el("p", "", n)));
+
+  $("s-groups").replaceChildren(
+    ...SPECTRA_GROUPS.map((group) => {
+      const all = data[group];
+      const shown = sortChanges(filterChanges(all, v.query, v.proposer), spectraPrefs.sort);
+      const collapsed = spectraPrefs.collapsed.includes(group);
+      const sec = el("div", group === "archived" ? "i-group done" : "i-group");
+      const h = el("h2", "");
+      const toggle = el("button", "i-toggle", groupHeader(group, collapsed, shown.length, all.length, filtering));
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      toggle.onclick = () => {
+        spectraPrefs = {
+          ...spectraPrefs,
+          collapsed: collapsed ? spectraPrefs.collapsed.filter((g) => g !== group) : [...spectraPrefs.collapsed, group],
+        };
+        saveSpectraPrefs();
+        spectraChanged(v);
+      };
+      h.append(toggle);
+      sec.append(h);
+      if (!collapsed && shown.length) {
+        const ul = el("ul", "rows");
+        ul.append(...shown.map((c) => changeRow(v, group, c)));
+        sec.append(ul);
+      }
+      return sec;
+    }),
+  );
+}
+
+function renderSpectra() {
+  const v = spectraView;
+  if (!v) return;
+  const online = Boolean(model.hosts.get(v.host)?.online) && ws?.readyState === WebSocket.OPEN;
+  const doc = v.doc;
+  $("s-list").hidden = Boolean(doc);
+  $("s-doc").hidden = !doc;
+  $("s-back").setAttribute("aria-label", doc ? "返回 change 列表" : "返回 session");
+  $("s-title").textContent = doc ? `${doc.name} / ${doc.path}` : v.data ? spectraHeader(v.data) : "Spectra";
+  $("s-meta").textContent = [v.host, !doc && v.fetchedAt ? `更新於 ${v.fetchedAt}` : ""].filter(Boolean).join(" · ");
+  $<HTMLButtonElement>("s-refresh").disabled = !online || (doc ? doc.loading : v.loading);
+  $<HTMLSelectElement>("s-sort").value = spectraPrefs.sort;
+
+  const status = $("s-status");
+  const loading = doc ? doc.loading : v.loading;
+  const error = doc ? doc.error : v.error;
+  const msg: [string, string] | null = loading
+    ? ["pending", "讀取中…"]
+    : error
+      ? ["error", error]
+      : !online
+        ? ["error", "這台主機目前離線，無法操作。"]
+        : null;
+  status.hidden = msg === null;
+  status.dataset.kind = msg?.[0] ?? "";
+  status.textContent = msg?.[1] ?? "";
+
+  if (doc) {
+    if (!doc.rendered) {
+      // Every string goes in through textContent or a text node: document text is never parsed as HTML.
+      $("s-doc").replaceChildren(...(doc.text === undefined || doc.error ? [] : parseMarkdown(doc.text).map(blockNode)));
+      doc.rendered = true;
+    }
+    return;
+  }
+  if (!v.data) {
+    $("s-groups").replaceChildren();
+    return;
+  }
+  if (v.renderedRev === v.rev && v.renderedOnline === online) return;
+  v.renderedRev = v.rev;
+  v.renderedOnline = online;
+  renderSpectraList(v, v.data);
+}
+
+function wireSpectra() {
+  $("spectra-open").onclick = () => openSpectra();
+  $("s-refresh").onclick = () => void (spectraView?.doc ? loadSpectraDoc() : loadSpectra());
+  $("s-back").onclick = () => {
+    if (spectraView?.doc) {
+      closeSpectraDoc();
+      return;
+    }
+    spectraView = null;
+    render();
+    screen?.fit(); // the panel was hidden while the Spectra view was open
+  };
+  $<HTMLInputElement>("s-q").oninput = (e) => {
+    const v = spectraView;
+    if (!v) return;
+    v.query = (e.target as HTMLInputElement).value;
+    spectraChanged(v);
+  };
+  $<HTMLSelectElement>("s-sort").onchange = (e) => {
+    const value = (e.target as HTMLSelectElement).value;
+    if (!(SPECTRA_SORTS as readonly string[]).includes(value)) return;
+    spectraPrefs = { ...spectraPrefs, sort: value as SpectraSort };
+    saveSpectraPrefs();
+    if (spectraView) spectraChanged(spectraView);
+  };
+}
+
 function wireListControls() {
   $<HTMLInputElement>("q").oninput = (e) => {
     opts = { ...opts, query: (e.target as HTMLInputElement).value };
@@ -1138,6 +1575,7 @@ function wire() {
   wireListControls();
   wireCreateAndClose();
   wireIssues();
+  wireSpectra();
   $("back").onclick = () => {
     selected = null;
     syncWatch();

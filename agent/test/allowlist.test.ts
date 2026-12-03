@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { handleCmd } from "../src/allowlist.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import { HcFailure } from "../src/hc.ts";
-import type { CmdFrame } from "../../shared/protocol.ts";
+import type { CmdFrame, SpectraData } from "../../shared/protocol.ts";
 import { createTool, type FileReader, type ProcessRunner } from "../src/issues.ts";
 
 // Real `hc ls --json` captured while t4x waited for a Bash approval (task 1.1):
@@ -541,4 +543,76 @@ test("issues is refused when the agent was started without a tool", async () => 
   const r = await handleCmd(cmd({ action: "issues", target: "t4x" }), hc);
   assert.equal(r && !r.ok && r.error, "action_not_allowed");
   assert.deepEqual(calls, []);
+});
+
+// ---------- spectra ----------
+
+/** A repository at a temp root with one active change; the tool answers toplevel with it and fails the common dir. */
+async function spectraRepo() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "spectra-allow-")));
+  mkdirSync(join(root, "openspec/changes/add-x"), { recursive: true });
+  writeFileSync(join(root, "openspec/changes/add-x/proposal.md"), "## Why");
+  const started: string[][] = [];
+  const run: ProcessRunner = async (argv) => {
+    const args = argv.slice(4);
+    started.push(args);
+    return args.includes("--show-toplevel")
+      ? { stdout: root + "\n", stderr: "", code: 0, timedOut: false, overflow: false }
+      : { stdout: "", stderr: "", code: 128, timedOut: false, overflow: false };
+  };
+  return { root, deps: { tool: createTool(run) }, started };
+}
+
+for (const action of ["spectra", "spectra-doc"]) {
+  test(`Spectra for a shell refused: ${action}`, async () => {
+    const { hc, calls } = fakeHc();
+    const { deps, started } = await spectraRepo();
+    const r = await handleCmd(cmd({ action, target: "t2", text: "active/add-x/proposal.md" }), hc, undefined, deps);
+    assert.equal(r && !r.ok && r.error, "target_not_allowed");
+    assert.deepEqual(calls, ["ls"]);
+    assert.deepEqual(started, []);
+  });
+
+  test(`${action} is refused when the agent was started without a tool`, async () => {
+    const { hc, calls } = fakeHc();
+    const r = await handleCmd(cmd({ action, target: "t4x" }), hc);
+    assert.equal(r && !r.ok && r.error, "action_not_allowed");
+    assert.deepEqual(calls, []);
+  });
+
+  test(`${action} reports spectra_failed when the target has no directory`, async () => {
+    const { hc } = fakeHc({ get: getWith({}) });
+    const { deps, started } = await spectraRepo();
+    const r = await handleCmd(cmd({ action, target: "t4x", text: "active/add-x/proposal.md" }), hc, undefined, deps);
+    assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "spectra_failed", detail: "no working directory for target", origin: "o1" });
+    assert.deepEqual(started, []);
+  });
+}
+
+test("Spectra actions allowed: spectra lists the changes of the target's repository", async () => {
+  const { root, deps, started } = await spectraRepo();
+  const { hc, calls } = withSibling({ cwd: "/a/other", foreground: { argv: ["claude"], cwd: join(root, "openspec") } });
+  const r = await handleCmd(cmd({ action: "spectra", target: "t4x" }), hc, undefined, deps);
+  assert.equal(r?.ok, true);
+  const data = r && r.ok ? (r.data as SpectraData) : undefined;
+  assert.equal(data?.root, root);
+  assert.deepEqual(data?.active.map((c) => [c.name, c.docs]), [["add-x", ["proposal.md"]]]);
+  assert.deepEqual(calls, ["ls", "get t4x"]);
+  assert.equal(started[0]![0], "git");
+});
+
+test("Spectra actions allowed: spectra-doc returns one document", async () => {
+  const { root, deps } = await spectraRepo();
+  const { hc } = withSibling({ cwd: root });
+  const r = await handleCmd(cmd({ action: "spectra-doc", target: "t4x", text: "active/add-x/proposal.md" }), hc, undefined, deps);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(r && r.ok ? { ...(r.data as object), modifiedAt: 0 } : undefined, { ref: "active/add-x/proposal.md", text: "## Why", modifiedAt: 0 });
+});
+
+test("spectra-doc reports a refused reference as spectra_failed without running git", async () => {
+  const { root, deps, started } = await spectraRepo();
+  const { hc } = withSibling({ cwd: root });
+  const r = await handleCmd(cmd({ action: "spectra-doc", target: "t4x", text: "active/../../x.md" }), hc, undefined, deps);
+  assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "spectra_failed", detail: "bad document reference", origin: "o1" });
+  assert.deepEqual(started, []);
 });

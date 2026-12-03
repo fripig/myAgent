@@ -18,5 +18,5 @@ export default defineConfig({
     }),
   ],
   // grouping.test.ts is a plain `node --test` file for the DOM-free dashboard model.
-  test: { include: ["test/**/*.test.ts"], exclude: ["test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "test/answer.test.ts", "test/issues.test.ts"] },
+  test: { include: ["test/**/*.test.ts"], exclude: ["test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "test/answer.test.ts", "test/issues.test.ts", "test/spectra.test.ts"] },
 });

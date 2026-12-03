@@ -12,5 +12,5 @@
     "skipLibCheck": true
   },
   "include": ["src", "test", "../shared"],
-  "exclude": ["src/dashboard", "test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "test/answer.test.ts", "test/issues.test.ts"]
+  "exclude": ["src/dashboard", "test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "test/answer.test.ts", "test/issues.test.ts", "test/spectra.test.ts"]
 }

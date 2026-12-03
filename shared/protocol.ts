@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues", "spectra", "spectra-doc"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -51,6 +51,16 @@ export const LIMITS = {
   issuesResultTimeoutMs: 40_000,
   /** Largest issue number accepted by `create`. */
   maxIssueId: 999_999,
+  /** How long the dashboard waits for a `spectra` or `spectra-doc` result (estimate: two git calls and a filesystem scan). */
+  spectraResultTimeoutMs: 20_000,
+  /** Most changes returned by `spectra`, across all groups (archived dropped first). */
+  maxSpectraChanges: 1000,
+  /** Most document paths returned per change. */
+  maxSpectraDocs: 100,
+  /** Largest document returned by `spectra-doc`. */
+  spectraDocMaxBytes: 262_144,
+  /** Longest document reference accepted by `spectra-doc`. */
+  spectraDocRefMaxChars: 512,
 } as const;
 
 export type ErrorCode =
@@ -63,7 +73,8 @@ export type ErrorCode =
   | "watch_limit"
   | "session_limit"
   | "mouse_not_allowed"
-  | "issues_failed";
+  | "issues_failed"
+  | "spectra_failed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -131,6 +142,51 @@ export interface IssuesData {
   provider: IssueProvider;
   board: IssueBoard;
   issues: IssueItem[];
+}
+
+export const SPECTRA_GROUPS = ["active", "parked", "archived"] as const;
+export type SpectraGroup = (typeof SPECTRA_GROUPS)[number];
+
+/** Checked and total task checkboxes in a change's tasks.md. */
+export interface SpectraProgress {
+  complete: number;
+  total: number;
+}
+
+export interface SpectraChange {
+  name: string;
+  /** null when tasks.md is missing or has no checkbox. */
+  progress: SpectraProgress | null;
+  /** `created_by` of .openspec.yaml without the address. */
+  proposer: string | null;
+  /** YYYY-MM-DD from `created` of .openspec.yaml. */
+  createdAt: string | null;
+  /** Newest Markdown modification time in ms. */
+  modifiedAt: number | null;
+  /** Markdown paths relative to the change folder: proposal, design, tasks, specs/…, the rest. */
+  docs: string[];
+}
+
+export type SpectraWarning = "notString" | "empty" | "outside";
+
+/** `data` of a successful `spectra` result. */
+export interface SpectraData {
+  root: string;
+  /** Spec directory relative to root. */
+  specDir: string;
+  warning?: SpectraWarning;
+  truncated: boolean;
+  active: SpectraChange[];
+  parked: SpectraChange[];
+  archived: SpectraChange[];
+}
+
+/** `data` of a successful `spectra-doc` result. */
+export interface SpectraDoc {
+  /** The `<group>/<change>/<file>` reference that was read. */
+  ref: string;
+  text: string;
+  modifiedAt: number;
 }
 
 /** Status of an issue carrying no board label. */

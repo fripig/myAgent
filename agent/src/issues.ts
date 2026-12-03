@@ -18,6 +18,8 @@ export const TOOL_SHELL = ["/bin/zsh", "-lc", 'exec "$@"', "csr"] as const;
 export const TOOL_STEPS = {
   root: ["git", ["rev-parse", "--show-toplevel"]],
   remote: ["git", ["remote", "get-url", "origin"]],
+  /** `spectra`: the folder holding parked changes; absolute so a worktree's answer is usable. */
+  commonDir: ["git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]],
   github: ["gh", ["issue", "list", "--assignee", "@me", "--state", "open", "--limit", "100", "--json", "number,title,labels,url,updatedAt"]],
   gitlab: ["glab", ["issue", "list", "--assignee=@me", "--per-page", "100", "--output", "json"]],
 } as const satisfies Record<string, readonly [ToolProgram, readonly string[]]>;

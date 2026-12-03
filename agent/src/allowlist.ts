@@ -5,9 +5,10 @@ import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type Mous
 import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
 import type { TermWatcher } from "./watch.ts";
+import { listSpectra, readSpectraDoc, SpectraFailure } from "./spectra.ts";
 import { IssuesFailure, isAllowedIssue, issuePrompt, listIssues, providerOf, type FileReader, type Tool } from "./issues.ts";
 
-/** What `issues` needs: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
+/** What `issues`, `spectra` and `spectra-doc` need: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
 export interface IssueDeps {
   tool: Tool;
   read?: FileReader;
@@ -64,7 +65,7 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, is
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
   if ((cmd.action === "watch" || cmd.action === "unwatch" || cmd.action === "mouse") && !watcher) return fail(cmd, "action_not_allowed");
-  if (cmd.action === "issues" && !issues) return fail(cmd, "action_not_allowed");
+  if ((cmd.action === "issues" || cmd.action === "spectra" || cmd.action === "spectra-doc") && !issues) return fail(cmd, "action_not_allowed");
 
   try {
     if (cmd.action === "list") {
@@ -127,9 +128,17 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, is
         if (!dir) return fail(cmd, "issues_failed", "no working directory for target");
         return ok(cmd, await listIssues(dir, issues!.tool, issues!.read));
       }
+      case "spectra":
+      case "spectra-doc": {
+        const dir = siblingDir(await hc.get(target));
+        if (!dir) return fail(cmd, "spectra_failed", "no working directory for target");
+        if (cmd.action === "spectra") return ok(cmd, await listSpectra(dir, issues!.tool));
+        return ok(cmd, await readSpectraDoc(dir, cmd.text, issues!.tool));
+      }
     }
   } catch (err) {
     if (err instanceof IssuesFailure) return fail(cmd, "issues_failed", err.detail);
+    if (err instanceof SpectraFailure) return fail(cmd, "spectra_failed", err.detail);
     if (err instanceof HcFailure) return fail(cmd, "hc_failed", err.detail);
     return fail(cmd, "hc_failed", String(err).slice(0, LIMITS.hcStderrChars));
   }

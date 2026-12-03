@@ -93,6 +93,7 @@
             <button id="font-larger" class="ghost font-btn" type="button" aria-label="放大字型">A+</button>
           </div>
           <button id="issues-open" class="chip" type="button">Issues</button>
+          <button id="spectra-open" class="chip" type="button">Spectra</button>
           <button id="refresh" class="ghost" type="button" aria-label="重新連接畫面">↻</button>
         </div>
         <p id="p-offline" class="offline-note" hidden>這台主機目前離線，無法操作。</p>
@@ -136,6 +137,32 @@
         </div>
         <p id="i-status" class="i-status" role="status" aria-live="polite" hidden></p>
         <div id="i-groups" class="i-groups"></div>
+      </section>
+
+      <section id="spectra" class="panel spectra" hidden aria-label="Spectra">
+        <div class="panel-head">
+          <button id="s-back" class="ghost" type="button" aria-label="返回">←</button>
+          <div class="panel-title">
+            <strong id="s-title">Spectra</strong>
+            <span id="s-meta" class="meta"></span>
+          </div>
+          <button id="s-refresh" class="chip" type="button">重新整理</button>
+        </div>
+        <p id="s-status" class="i-status" role="status" aria-live="polite" hidden></p>
+        <div id="s-list">
+          <div class="s-controls">
+            <input id="s-q" type="search" placeholder="篩選名稱…" aria-label="篩選 change 名稱" autocomplete="off" />
+            <select id="s-sort" aria-label="排序">
+              <option value="modified">修改時間</option>
+              <option value="created">建立時間</option>
+              <option value="name">名稱</option>
+            </select>
+          </div>
+          <div id="s-proposers" class="s-proposers" role="group" aria-label="提案人" hidden></div>
+          <div id="s-notes" class="s-notes" hidden></div>
+          <div id="s-groups" class="i-groups"></div>
+        </div>
+        <article id="s-doc" class="s-doc" aria-label="文件" hidden></article>
       </section>
     </main>
   </body>

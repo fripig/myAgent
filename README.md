@@ -32,6 +32,8 @@ repo 裡沒有任何人的個人設定：Cloudflare 帳號、Access team domain 
 
 session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派給你的 open issue（`origin` 在 github.com 用 `gh`，其他用 `glab`），依 repo 根目錄 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的「## Issue 狀態」清單分組，沒有這段就用預設的 `進行中`／`檢驗中`／`測試站待檢驗`／`正式站待檢驗`／`已上線待檢驗`／`可處理`／`討論中`／`已完成`，最後一項預設收起。點票號開 issue 頁；`↪` 列出同一台電腦、同一個 repo 裡名稱或路徑提到這張票（`#12`、`gl-12-`、`issue 12`…）的 session，點了切過去；`▶` 開一個叫 `#<id> <標題>` 的新 session，第一句固定是請 Claude 讀這張 issue 和留言、摘要後停下。主機上要裝好並登入 `gh` 或 `glab`。
 
+session 面板的「Spectra」按鈕列出該 session 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change（參考 Herdr 桌面版的 spectra-viewer mod）：進行中、暫存、已封存三組（已封存預設收起），每個 change 顯示任務進度（`tasks.md` 的勾選數）、提案人與日期，可依修改時間／建立時間／名稱排序、依名稱篩選，提案人超過一位時可依提案人篩選。排序與收合記在瀏覽器的 localStorage。點 change 展開後：點文件用 markdown 檢視（內容一律當純文字顯示）；`discuss`／`apply`／`ingest`／`archive`／`commit` 把 `/spectra-<指令> <change>` 填進 prompt 框，**不會自動送出**；「複製名稱」只複製名稱。已封存的 change 沒有指令按鈕。按「重新整理」才會重新讀取，不會自動更新。
+
 ## 安全模型
 
 - **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
@@ -41,7 +43,7 @@ session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派�
   - 除了 `/agent` 以外的路徑（網頁、`/ws`），JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
   - `/agent` 另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
 - **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受這些動作：
-  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`；
+  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`、`spectra`、`spectra-doc`；
   - 只會執行 `hc` 的 `ls`、`events`、`get`、`read`、`send`、`keys`、`interrupt`、`run`、`kill`、`rm`、`connect`。`connect` 只用來呼叫 `hello` 和 `terminal.attach`，替畫面串流開一條連線；
   - 只能對 `claude-code` 而且還活著的終端機操作；
   - 按鍵限定 1–9、enter、esc、up、down、tab、end；網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
@@ -49,6 +51,11 @@ session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派�
 - **新建 session（`create`）**：網頁只指定同一台電腦上一個現有的 Claude Code session，新 session 開在它的資料夾、同一個 Herdr 桌面版 space。agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`，名稱最多 64 字、單獨一個參數。網頁不能指定路徑、程式或參數。每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
   - 帶 issue 編號（1–999999 的整數）時，agent 在名稱後面多加一個參數當第一句 prompt，內容固定，只有編號和 `gh`／`glab` 會變；網頁不能指定 prompt 文字。
 - **列出 issue（`issues`）**：只對活著的 Claude Code session 的資料夾執行。除了 `hc`，agent 只會啟動 `/bin/zsh -lc 'exec "$@"' csr` 加上這幾組固定指令：`git rev-parse --show-toplevel`、`git remote get-url origin`、`gh issue list --assignee @me …`、`glab issue list --assignee=@me …`，每次最多 12 秒、輸出最多 1 MiB。只讀 repo 根目錄的 `CLAUDE.md` 解析狀態清單，不回傳檔案內容。不會改 issue。
+- **Spectra change（`spectra`、`spectra-doc`）**：只對活著的 Claude Code session 的資料夾執行，唯讀。agent 透過同一個固定 login shell 只跑 `git rev-parse --show-toplevel` 和 `git rev-parse --path-format=absolute --git-common-dir`，其餘用 Node 直接讀檔：
+  - 讀 repo 根目錄的 `.spectra.yaml` 決定 `spec_dir`（沒寫就是 `openspec`；指到 repo 外會改用 `openspec`）；
+  - `spectra` 只列三個資料夾的 change：`<spec_dir>/changes/`、`<spec_dir>/changes/archive/`、git 目錄下的 `spectra-app/changes/`（暫存）。只讀其中的 `tasks.md`、`.openspec.yaml` 和 `.md` 檔名與修改時間，不跟著 symlink 進資料夾，最多 1000 個 change、每個 100 份文件；
+  - `spectra-doc` 一次讀一份 `.md`，位置寫成 `<組>/<change>/<檔案>`。含 `..`、控制字元、反斜線或不是 `.md` 的一律拒絕；解開 symlink 後的實際路徑必須還在該組資料夾內，單檔最多 256 KiB。
+  - 網頁上的 `discuss`／`apply`／`ingest`／`archive`／`commit` 按鈕只把 `/spectra-<指令> <change>` 填進 prompt 框，不會自動送出，送出走原本的 `send`。
 - **關閉 session（`close`）**：對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。網頁要連按兩次「關閉」。對話之後仍可在該資料夾用 `claude --resume` 接回。
 - **沒有一般 shell**。
 
@@ -57,6 +64,7 @@ session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派�
 - **能通過 Access 的人可以在電腦上啟動新的 Claude 程序，也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權。
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
 - **能通過 Access 的人可以看到你在這些 repo 被指派的 issue 標題**，因為 agent 用主機上 `gh`／`glab` 的登入身分讀取。
+- **能通過 Access 的人可以讀 session 所在 repo 裡 Spectra change 資料夾內的所有 `.md`**，包括暫存（parked）中的草稿。
 - **service token 放在每台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
 - **service token 會到期**（建立時選的期限，建議一年）。到期前要在 Zero Trust 輪替，並在每台電腦更新設定（見 `docs/setup.md` 的「回復與停用」）。
 
