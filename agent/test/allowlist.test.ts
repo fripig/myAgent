@@ -42,6 +42,14 @@ function fakeHc(overrides: Partial<Hc> = {}) {
       calls.push(`interrupt ${t}`);
       return {};
     },
+    create: async (cwd, name, space) => {
+      calls.push(`create ${cwd} ${name ?? "-"} ${space ?? "-"}`);
+      return { address: "t5a" };
+    },
+    close: async (t) => {
+      calls.push(`close ${t}`);
+      return { closed: t };
+    },
     ...overrides,
   };
   return { hc, calls };
@@ -154,4 +162,148 @@ test("hc failures are reported, not fatal: an hc error becomes hc_failed", async
   });
   const r = await handleCmd(cmd({ action: "read", target: "t4x" }), hc);
   assert.deepEqual(r, { type: "result", id: "x", origin: "o1", ok: false, error: "hc_failed", detail: "boom" });
+});
+
+// ---------- create ----------
+
+const getWith = (rec: Partial<HcTerminalRecord>) => async (t: string) => ({ address: t, ...rec }) as HcTerminalRecord;
+
+/** A fake hc whose `get` returns `rec` and is still recorded in `calls`. */
+function withSibling(rec: Partial<HcTerminalRecord>) {
+  const f = fakeHc();
+  f.hc.get = async (t) => {
+    f.calls.push(`get ${t}`);
+    return { address: t, ...rec } as HcTerminalRecord;
+  };
+  return f;
+}
+
+test("Session created with a name", async () => {
+  const { hc, calls } = withSibling({ cwd: "/Users/x/git/newssite", foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent" }, labels: { "herdr.space": "spd42" } });
+  const created: unknown[] = [];
+  hc.create = async (cwd, name, space) => {
+    created.push([cwd, name, space]);
+    return { address: "t5a" };
+  };
+  const r = await handleCmd(cmd({ action: "create", target: "t4x", text: "fix login" }), hc);
+  assert.deepEqual(r, { type: "result", id: "x", ok: true, data: { address: "t5a" }, origin: "o1" });
+  assert.deepEqual(created, [["/Users/x/git/myAgent", "fix login", "spd42"]]);
+  assert.deepEqual(calls, ["ls", "get t4x"]);
+});
+
+test("Sibling outside Herdr desktop: no label, no name", async () => {
+  const { hc, calls } = withSibling({ cwd: "/a/c" });
+  const r = await handleCmd(cmd({ action: "create", target: "t4x" }), hc);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(calls, ["ls", "get t4x", "create /a/c - -"]);
+});
+
+test("Create beside a shell refused", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", target: "t2" }), hc);
+  assert.equal(r?.ok, false);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+});
+
+test("Create targets must be local: macmini/t1 refused", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", target: "macmini/t1" }), hc);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, []);
+});
+
+test("Cap reached", async () => {
+  const many: HcTerminalRecord[] = Array.from({ length: 40 }, (_, i) => ({ address: `t${(i + 100).toString(36)}`, agent: "claude-code", state: "live" }));
+  const { hc, calls } = fakeHc({
+    ls: async () => {
+      calls.push("ls");
+      return [...many, { address: "t4x", agent: "claude-code", state: "live" }].slice(0, 40);
+    },
+  });
+  const target = many[0]!.address;
+  const r = await handleCmd(cmd({ action: "create", target }), hc);
+  assert.equal(r && !r.ok && r.error, "session_limit");
+  assert.deepEqual(calls, ["ls"]);
+});
+
+test("Cap counts only live local claude-code terminals", async () => {
+  const rows: HcTerminalRecord[] = [
+    ...Array.from({ length: 39 }, (_, i) => ({ address: `t${(i + 100).toString(36)}`, agent: "claude-code", state: "live" })),
+    { address: "tz1", agent: "claude-code", state: "finished" },
+    { address: "tz2", agent: "zsh", state: "live" },
+    { address: "macmini/t1", agent: "claude-code", state: "live" },
+  ];
+  const { hc } = fakeHc({ ls: async () => rows, get: getWith({ cwd: "/a" }) });
+  const r = await handleCmd(cmd({ action: "create", target: rows[0]!.address }), hc);
+  assert.equal(r?.ok, true);
+});
+
+test("session name checks example table", async () => {
+  const cases: [string | undefined, boolean][] = [
+    [undefined, true],
+    ["fix login", true],
+    ["a".repeat(64), true],
+    ["a".repeat(65), false],
+    ["a\tb", false],
+    ["a\nb", false],
+    ["", false],
+  ];
+  for (const [text, allowed] of cases) {
+    const { hc, calls } = fakeHc({ get: getWith({ cwd: "/a" }) });
+    const frame = text === undefined ? cmd({ action: "create", target: "t4x" }) : cmd({ action: "create", target: "t4x", text });
+    const r = await handleCmd(frame, hc);
+    assert.equal(r?.ok, allowed, JSON.stringify(text));
+    if (!allowed) {
+      assert.equal(r && !r.ok && r.error, "text_not_allowed");
+      assert.ok(!calls.some((c) => c.startsWith("create")));
+    }
+  }
+});
+
+test("working directory choice example table", async () => {
+  const cases: [Partial<HcTerminalRecord>, string][] = [
+    [{ foreground: { argv: ["claude"], cwd: "/a/myAgent" }, cwd: "/a/newssite" }, "/a/myAgent"],
+    [{ foreground: { argv: ["/Users/x/.local/bin/claude", "-n", "y"], cwd: "/a/b" }, cwd: "/a/c" }, "/a/b"],
+    [{ foreground: { argv: ["node"], cwd: "/a/b" }, cwd: "/a/c" }, "/a/c"],
+    [{ cwd: "/a/c" }, "/a/c"],
+  ];
+  for (const [rec, want] of cases) {
+    const { hc, calls } = fakeHc({ get: getWith(rec) });
+    await handleCmd(cmd({ action: "create", target: "t4x" }), hc);
+    assert.equal(calls.at(-1), `create ${want} - -`, JSON.stringify(rec));
+  }
+});
+
+test("create fails when the sibling has no directory", async () => {
+  const { hc, calls } = fakeHc({ get: getWith({}) });
+  const r = await handleCmd(cmd({ action: "create", target: "t4x" }), hc);
+  assert.equal(r && !r.ok && r.error, "hc_failed");
+  assert.ok(!calls.some((c) => c.startsWith("create")));
+});
+
+// ---------- close ----------
+
+test("Session closed", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "close", target: "t4x" }), hc);
+  assert.deepEqual(r, { type: "result", id: "x", ok: true, data: { closed: "t4x" }, origin: "o1" });
+  assert.deepEqual(calls, ["ls", "close t4x"]);
+});
+
+test("Closing a shell refused", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "close", target: "t2" }), hc);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+});
+
+test("Kill fails: close reports hc_failed with the detail", async () => {
+  const { hc } = fakeHc({
+    close: async () => {
+      throw new HcFailure("no such terminal");
+    },
+  });
+  const r = await handleCmd(cmd({ action: "close", target: "t4x" }), hc);
+  assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "hc_failed", detail: "no such terminal", origin: "o1" });
 });

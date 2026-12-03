@@ -2,7 +2,7 @@
 // compromised Worker or dashboard still cannot get past it.
 
 import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type ResultFrame } from "../../shared/protocol.ts";
-import { HcFailure, type Hc } from "./hc.ts";
+import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
 import type { ScreenWatcher } from "./watch.ts";
 
@@ -20,6 +20,23 @@ export function isAllowedText(text: unknown): text is string {
   if (typeof text !== "string") return false;
   const chars = [...text].length;
   return chars >= 1 && chars <= LIMITS.maxTextChars && !FORBIDDEN_CONTROL.test(text);
+}
+
+// Every control character, tab and newline included: a session name is one line.
+const NAME_FORBIDDEN = /[\u0000-\u001F\u007F-\u009F]/;
+
+export function isAllowedSessionName(text: unknown): text is string {
+  if (typeof text !== "string") return false;
+  const chars = [...text].length;
+  return chars >= 1 && chars <= LIMITS.maxSessionNameChars && !NAME_FORBIDDEN.test(text);
+}
+
+/** The directory Claude runs in: its own `foreground.cwd` when the foreground program is claude, else the terminal's. */
+export function siblingDir(rec: HcTerminalRecord): string | undefined {
+  const fg = rec.foreground as { argv?: unknown; cwd?: unknown } | undefined;
+  const argv0 = Array.isArray(fg?.argv) && typeof fg.argv[0] === "string" ? fg.argv[0] : "";
+  if (/(^|\/)claude$/.test(argv0) && typeof fg?.cwd === "string" && fg.cwd !== "") return fg.cwd;
+  return typeof rec.cwd === "string" && rec.cwd !== "" ? rec.cwd : undefined;
 }
 
 function fail(cmd: CmdFrame, error: ErrorCode, detail?: string): ResultFrame {
@@ -52,6 +69,7 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
     if (typeof target !== "string" || !TARGET_PATTERN.test(target)) return fail(cmd, "target_not_allowed");
     if (cmd.action === "key" && !isAllowedKey(cmd.key)) return fail(cmd, "key_not_allowed");
     if (cmd.action === "send" && !isAllowedText(cmd.text)) return fail(cmd, "text_not_allowed");
+    if (cmd.action === "create" && cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
     // Ending a lease needs no live target: the terminal may already be gone.
     if (cmd.action === "unwatch") {
       watcher!.unwatch(cmd.origin ?? "", target);
@@ -59,7 +77,8 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
     }
 
     // Re-resolve the target now; never trust the dashboard's copy of the list.
-    const record = (await hc.ls()).find((r) => r.address === target);
+    const all = await hc.ls();
+    const record = all.find((r) => r.address === target);
     if (!record || record.agent !== "claude-code" || record.state !== "live") return fail(cmd, "target_not_allowed");
 
     switch (cmd.action) {
@@ -71,6 +90,19 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
         return ok(cmd, await hc.keys(target, cmd.key as string));
       case "interrupt":
         return ok(cmd, await hc.interrupt(target));
+      case "create": {
+        const live = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
+        if (live.length >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
+        const sibling = await hc.get(target);
+        const dir = siblingDir(sibling);
+        if (!dir) return fail(cmd, "hc_failed", "no working directory for target");
+        const labels = sibling.labels as Record<string, unknown> | undefined;
+        const space = typeof labels?.["herdr.space"] === "string" && labels["herdr.space"] !== "" ? (labels["herdr.space"] as string) : undefined;
+        return ok(cmd, await hc.create(dir, cmd.text, space));
+      }
+      case "close":
+        await hc.close(target);
+        return ok(cmd, { closed: target });
       case "watch":
         if (watcher!.watch(cmd.origin ?? "", target) === "watch_limit") return fail(cmd, "watch_limit");
         return ok(cmd, { leaseMs: LIMITS.watchLeaseMs });

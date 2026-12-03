@@ -24,14 +24,17 @@
 - **Worker 本身也會驗 Access JWT**（team domain 的金鑰、應用程式 AUD、有效期）：
   - 除了 `/agent` 以外的路徑（網頁、`/ws`），JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
   - `/agent` 另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
-- **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受六種動作：
-  - `list`、`read`、`send`、`key`、`interrupt`；
+- **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受這些動作：
+  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`create`、`close`；
   - 只能對 `claude-code` 而且還活著的終端機操作；
   - 按鍵限定 1–9、enter、esc、up、down、tab、end；網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
+- **新建 session（`create`）**：網頁只指定同一台電腦上一個現有的 Claude Code session，新 session 開在它的資料夾、同一個 Herdr 桌面版 space。agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`，名稱最多 64 字、單獨一個參數。網頁不能指定路徑、程式或參數。每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
+- **關閉 session（`close`）**：對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。網頁要連按兩次「關閉」。對話之後仍可在該資料夾用 `claude --resume` 接回。
 - **沒有一般 shell**。
 
 ### 風險
 
+- **能通過 Access 的人可以在電腦上啟動新的 Claude 程序，也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權。
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
 - **service token 放在兩台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
 - **service token 一年後到期**（目前那組到 2027-12-02）。到期前要在 Zero Trust 輪替，並更新兩台電腦的設定檔。

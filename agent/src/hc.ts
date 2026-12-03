@@ -6,7 +6,14 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { LIMITS, type ErrorCode } from "../../shared/protocol.ts";
 
-export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "interrupt"] as const;
+export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "interrupt", "run", "kill", "rm"] as const;
+
+/**
+ * The only program `create` starts: a login shell (so the session gets the owner's PATH, which
+ * launchd does not give the agent) that execs `claude` with the arguments after `csr` ($0).
+ * The session name arrives as its own argv element and is never part of the script.
+ */
+export const CREATE_ARGV = ["/bin/zsh", "-lc", 'exec claude "$@"', "csr"] as const;
 export type HcSubcommand = (typeof HC_SUBCOMMANDS)[number];
 
 export interface RunOutput {
@@ -94,6 +101,10 @@ export interface Hc {
   send(target: string, text: string): Promise<unknown>;
   keys(target: string, key: string): Promise<unknown>;
   interrupt(target: string): Promise<unknown>;
+  /** Start Claude Code in `cwd`, in Herdr desktop space `space` when given; returns the new address. */
+  create(cwd: string, name: string | undefined, space: string | undefined): Promise<{ address: string }>;
+  /** End the terminal's program, then remove it (this closes its Herdr desktop tab). */
+  close(target: string): Promise<unknown>;
 }
 
 export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs): Hc {
@@ -136,6 +147,19 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
     },
     async interrupt(target) {
       return json(await call("interrupt", ["--json", target]));
+    },
+    async create(cwd, name, space) {
+      const args = ["--bg", "--json", "--no-parent", "--cwd", cwd];
+      if (space !== undefined) args.push("--label", `herdr.space=${space}`);
+      args.push("--", ...CREATE_ARGV);
+      if (name !== undefined) args.push("-n", name);
+      const out = json(await call("run", args)) as { address?: unknown };
+      if (typeof out?.address !== "string" || out.address === "") throw new HcFailure("hc run printed no address");
+      return { address: out.address };
+    },
+    async close(target) {
+      await call("kill", ["--json", target]);
+      return json(await call("rm", ["--json", target]));
     },
   };
 }

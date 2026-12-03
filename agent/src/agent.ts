@@ -173,6 +173,8 @@ export class Agent {
   private async onCmd(frame: CmdFrame): Promise<void> {
     const result = await handleCmd(frame, this.deps.hc, this.watcher);
     if (result) this.sendFrame(result);
+    // A created or closed terminal changes the list: send it now rather than at the next minute.
+    if (result?.ok && (frame.action === "create" || frame.action === "close")) await this.refreshSnapshot();
   }
 
   private sendFrame(frame: Frame): void {

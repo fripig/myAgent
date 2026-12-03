@@ -249,6 +249,28 @@ export function actionFeedback(action: "key" | "send" | "interrupt", key: string
   return { kind: "ok", text: `已送出 ${label}` };
 }
 
+// ---------- create and close ----------
+
+/** Online hosts that have a row in the group, A→Z: where "＋" can start a session. */
+export function createHostsFor(g: Group): string[] {
+  return [...new Set(g.rows.filter((r) => r.online).map((r) => r.host))].sort();
+}
+
+/** The session a new one starts beside: the group's first row on that host, in the shown order. */
+export function siblingFor(g: Group, host: string): Row | undefined {
+  return g.rows.find((r) => r.host === host && r.online);
+}
+
+const errorText = (r: Extract<ResultFrame, { ok: false }>) => (r.detail ? `${r.error}: ${r.detail}` : r.error);
+
+export function createFeedback(r: ResultFrame): Feedback {
+  return r.ok ? { kind: "ok", text: "已建立" } : { kind: "error", text: errorText(r) };
+}
+
+export function closeFeedback(r: ResultFrame, label: string): Feedback {
+  return r.ok ? { kind: "ok", text: `已關閉 ${label}` } : { kind: "error", text: errorText(r) };
+}
+
 // ---------- live screen ----------
 
 export interface LiveScreen {

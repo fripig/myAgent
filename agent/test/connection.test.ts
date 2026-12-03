@@ -245,3 +245,45 @@ test("Screen watch through the hub socket: frames go out, and leases end when th
   assert.equal(reads, readsAtClose, "no screen reads after the hub socket closed");
   agent.stop();
 });
+
+test("Session closed: a fresh snapshot follows the result, without the closed terminal", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let closed = false;
+  const hc = {
+    ls: async () => (closed ? lsFixture.filter((r) => r.address !== "t4x") : lsFixture),
+    get: async (t: string) => ({ address: t }),
+    close: async () => {
+      closed = true;
+      return {};
+    },
+  } as unknown as Hc;
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  const before = sent.length;
+  ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "c1", host: "macbook", origin: "u1", action: "close", target: "t4x" }) });
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  const after = sent.slice(before);
+  assert.equal(after[0]?.type, "result");
+  assert.equal(after[0]?.ok, true);
+  const snap = after.find((f) => f.type === "snapshot");
+  assert.ok(snap, "a snapshot is sent after a successful close");
+  assert.ok(!(snap!.terminals as { address: string }[]).some((t) => t.address === "t4x"));
+  agent.stop();
+});

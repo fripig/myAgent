@@ -53,6 +53,17 @@
             <button id="clear" type="button" class="link">清除篩選</button>
           </div>
           <p id="host-line" class="host-line"></p>
+          <p id="list-feedback" class="list-feedback" role="status" aria-live="polite" hidden></p>
+          <form id="create-form" class="create-form" hidden>
+            <strong id="create-title"></strong>
+            <input id="create-name" type="text" maxlength="64" placeholder="名稱（選填）" aria-label="新 session 名稱" autocomplete="off" />
+            <label id="create-host-wrap" hidden>主機 <select id="create-host"></select></label>
+            <div class="create-actions">
+              <button id="create-cancel" type="button" class="link">取消</button>
+              <button id="create-submit" type="submit" class="primary">建立</button>
+            </div>
+            <p id="create-status" class="create-status" role="status" hidden></p>
+          </form>
         </div>
         <div id="needs" class="needs" hidden>
           <h2>需要輸入 <span id="needs-count" class="count"></span></h2>
@@ -88,7 +99,10 @@
         <form id="prompt-form" class="prompt">
           <textarea id="prompt" rows="2" maxlength="4000" placeholder="輸入 prompt…" aria-label="Prompt"></textarea>
           <div class="prompt-actions">
-            <button id="interrupt" type="button" class="danger">中斷</button>
+            <span class="danger-group">
+              <button id="interrupt" type="button" class="danger">中斷</button>
+              <button id="close" type="button" class="danger">關閉</button>
+            </span>
             <button id="send" type="submit" class="primary">送出</button>
           </div>
         </form>

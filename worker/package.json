@@ -7,7 +7,7 @@
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "npm run build:ui && wrangler deploy",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.dashboard.json && tsc --noEmit -p ../agent",
-    "test": "vitest run && node --test test/grouping.test.ts test/feedback.test.ts test/screen.test.ts test/list-controls.test.ts"
+    "test": "vitest run && node --test test/grouping.test.ts test/feedback.test.ts test/screen.test.ts test/list-controls.test.ts test/create.test.ts"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.2",

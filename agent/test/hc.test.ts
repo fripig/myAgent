@@ -102,3 +102,57 @@ test("screen reads only the visible screen: hc read <t> without --lines", async 
   assert.equal(await hc.screen("t4x"), "a\nb\n");
   assert.deepEqual(calls, [["read", "t4x"]]);
 });
+
+// ---------- create (hc run with a fixed argv) ----------
+
+const LOGIN = ["/bin/zsh", "-lc", 'exec claude "$@"', "csr"];
+
+test("create runs claude through a login shell with the space label and name", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5a","agent":"zsh","state":"live"}' });
+  const r = await createHc(run).create("/Users/x/git/myAgent", "fix login", "spd42");
+  assert.deepEqual(r, { address: "t5a" });
+  assert.deepEqual(calls, [
+    ["run", "--bg", "--json", "--no-parent", "--cwd", "/Users/x/git/myAgent", "--label", "herdr.space=spd42", "--", ...LOGIN, "-n", "fix login"],
+  ]);
+});
+
+test("create without name or space adds no -n and no --label", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5b"}' });
+  await createHc(run).create("/a/b", undefined, undefined);
+  assert.deepEqual(calls, [["run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--", ...LOGIN]]);
+});
+
+test("Shell injection in the name stays one argument", async () => {
+  const evil = 'x"; rm -rf ~; echo "';
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5c"}' });
+  await createHc(run).create("/a/b", evil, undefined);
+  const argv = calls[0]!;
+  assert.deepEqual(argv.slice(-3), ["csr", "-n", evil]);
+  assert.equal(argv.filter((a) => a.includes("rm -rf")).length, 1);
+});
+
+test("create fails with hc_failed when hc run prints no address", async () => {
+  const { run } = fakeRunner({ stdout: '{"state":"live"}' });
+  await assert.rejects(createHc(run).create("/a/b", undefined, undefined), (err: unknown) => {
+    assert.ok(err instanceof HcFailure);
+    assert.match(err.detail, /address/);
+    return true;
+  });
+});
+
+// ---------- close ----------
+
+test("close runs kill then rm with fixed argv", async () => {
+  const { run, calls } = fakeRunner((args) => ({ stdout: args[0] === "rm" ? '{"removed":"t55"}' : '{"state":"finished"}' }));
+  await createHc(run).close("t55");
+  assert.deepEqual(calls, [
+    ["kill", "--json", "t55"],
+    ["rm", "--json", "t55"],
+  ]);
+});
+
+test("Kill fails: no rm, hc_failed with the stderr", async () => {
+  const { run, calls } = fakeRunner({ code: 1, stderr: "no such terminal" });
+  await assert.rejects(createHc(run).close("t55"), (err: unknown) => err instanceof HcFailure && err.detail === "no such terminal");
+  assert.deepEqual(calls, [["kill", "--json", "t55"]]);
+});

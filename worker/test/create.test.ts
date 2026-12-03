@@ -1,0 +1,62 @@
+// Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_OPTIONS, applyFrame, closeFeedback, createFeedback, createHostsFor, emptyModel, siblingFor, view } from "../src/dashboard/model.ts";
+import type { Terminal } from "../../shared/protocol.ts";
+
+const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
+
+function model(hosts: Record<string, Terminal[]>, offline: string[] = []) {
+  const m = emptyModel();
+  for (const [host, terminals] of Object.entries(hosts)) {
+    applyFrame(m, { type: "agent", host, online: !offline.includes(host) });
+    applyFrame(m, { type: "snapshot", host, at: 1, terminals });
+  }
+  return m;
+}
+
+const group = (v: ReturnType<typeof view>, key: string) => v.groups.find((g) => g.key === key)!;
+
+test("Create in a one-host workspace: sibling is the first row in the group's order", () => {
+  const m = model({ macbook: [term({ address: "t4c", where: "newssite / Claude Code" }), term({ address: "t48", where: "newssite / #303 GeneApi" })] });
+  const g = group(view(m), "newssite");
+  assert.deepEqual(createHostsFor(g), ["macbook"]);
+  assert.equal(siblingFor(g, "macbook")?.address, "t48");
+});
+
+test("sibling follows the current sort", () => {
+  const m = model({ macbook: [term({ address: "t4c", where: "newssite / Claude Code", turn: 95 }), term({ address: "t48", where: "newssite / #303 GeneApi", turn: 27 })] });
+  const g = group(view(m, { ...DEFAULT_OPTIONS, sortBy: "turn" }), "newssite");
+  assert.equal(siblingFor(g, "macbook")?.address, "t4c");
+});
+
+test("Workspace on two hosts", () => {
+  const m = model({
+    macmini: [term({ address: "t6", where: "pts news site / main" })],
+    macbook: [term({ address: "t9", where: "pts news site / x" })],
+  });
+  const g = group(view(m), "pts news site");
+  assert.deepEqual(createHostsFor(g), ["macbook", "macmini"]);
+  assert.equal(siblingFor(g, "macmini")?.address, "t6");
+  assert.equal(siblingFor(g, "macbook")?.address, "t9");
+});
+
+test("Offline host not offered", () => {
+  const m = model({ macmini: [term({ address: "t1", where: "openab / 1" })], macbook: [term({ address: "t4w", where: "openab / 2" })] }, ["macmini"]);
+  const g = group(view(m), "openab");
+  assert.deepEqual(createHostsFor(g), ["macbook"]);
+  assert.equal(siblingFor(g, "macmini"), undefined);
+  const only = group(view(model({ macmini: [term({ address: "t1", where: "openab / 1" })] }, ["macmini"])), "openab");
+  assert.deepEqual(createHostsFor(only), []);
+});
+
+test("create feedback: 已建立, or the error code", () => {
+  assert.deepEqual(createFeedback({ type: "result", id: "1", ok: true, data: { address: "t5a" } }), { kind: "ok", text: "已建立" });
+  assert.deepEqual(createFeedback({ type: "result", id: "1", ok: false, error: "session_limit" }), { kind: "error", text: "session_limit" });
+});
+
+test("close feedback: 已關閉 <label>, or the error code", () => {
+  assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: true, data: { closed: "t4c" } }, "newssite / Claude Code"), { kind: "ok", text: "已關閉 newssite / Claude Code" });
+  assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: false, error: "target_not_allowed" }, "x"), { kind: "error", text: "target_not_allowed" });
+  assert.deepEqual(closeFeedback({ type: "result", id: "1", ok: false, error: "hc_failed", detail: "no such terminal" }, "x"), { kind: "error", text: "hc_failed: no such terminal" });
+});

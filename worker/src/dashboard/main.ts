@@ -8,6 +8,9 @@ import {
   applyFrame,
   applyScreenFrame,
   clearFilters,
+  closeFeedback,
+  createFeedback,
+  createHostsFor,
   composeScreen,
   emptyModel,
   filtersActive,
@@ -15,8 +18,10 @@ import {
   parsePrefs,
   reconnectDelay,
   serializePrefs,
+  siblingFor,
   view,
   watchPlan,
+  type Feedback,
   type GroupBy,
   type ListOptions,
   type LiveScreen,
@@ -243,6 +248,15 @@ function render() {
       state.className = "state";
       state.textContent = g.online === false ? `· 離線 offline（資料可能過時）· ${g.rows.length}` : `· ${g.rows.length}`;
       h.append(name, state);
+      if (opts.groupBy === "workspace" && createHostsFor(g).length > 0) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "add";
+        add.textContent = "＋";
+        add.setAttribute("aria-label", `在 ${g.title} 新建 session`);
+        add.onclick = () => openCreate(g.key);
+        h.append(add);
+      }
       sec.append(h);
       if (g.rows.length > 0) {
         const ul = document.createElement("ul");
@@ -253,6 +267,7 @@ function render() {
       return sec;
     }),
   );
+  if (creatingKey !== null) syncCreateHosts();
   $("empty").hidden = v.hostStates.length > 0;
   $("no-match").hidden = v.hostStates.length === 0 || v.shown > 0;
   renderPanel();
@@ -280,7 +295,7 @@ function renderPanel() {
   msg.hidden = !r?.statusMsg;
   msg.textContent = r?.statusMsg ?? "";
   $("p-offline").hidden = online;
-  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #refresh")) {
+  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh")) {
     el.disabled = !online;
   }
   // Re-read the screen when the selected session's status changes (e.g. a new approval appears).
@@ -413,6 +428,137 @@ async function act(action: "key" | "send" | "interrupt", extra: { key?: string; 
   return r.ok;
 }
 
+// ---------- create and close ----------
+
+let creatingKey: string | null = null;
+let createBusy = false;
+let listFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showListFeedback(fb: Feedback) {
+  const el = $("list-feedback");
+  clearTimeout(listFeedbackTimer);
+  el.hidden = false;
+  el.dataset.kind = fb.kind;
+  el.textContent = fb.text;
+  if (fb.kind === "ok") listFeedbackTimer = setTimeout(() => (el.hidden = true), FEEDBACK_CLEAR_MS);
+}
+
+function setCreateStatus(kind: "pending" | "error" | "none", text = "") {
+  const el = $("create-status");
+  el.hidden = kind === "none";
+  el.dataset.kind = kind;
+  el.textContent = text;
+}
+
+/** The workspace group the form is for, as currently shown. */
+function creatingGroup() {
+  return creatingKey === null ? undefined : view(model, opts).groups.find((g) => g.key === creatingKey);
+}
+
+/** Keep the host select in step with the hosts that can still start a session in that workspace. */
+function syncCreateHosts() {
+  const g = creatingGroup();
+  const hosts = g ? createHostsFor(g) : [];
+  const select = $<HTMLSelectElement>("create-host");
+  const current = select.value;
+  if ([...select.options].map((o) => o.value).join("\n") !== hosts.join("\n")) {
+    select.replaceChildren(...hosts.map((h) => new Option(h, h)));
+    if (hosts.includes(current)) select.value = current;
+  }
+  $("create-host-wrap").hidden = hosts.length < 2;
+  $<HTMLButtonElement>("create-submit").disabled = createBusy || hosts.length === 0;
+}
+
+function openCreate(key: string) {
+  creatingKey = key;
+  createBusy = false;
+  $("create-title").textContent = `在 ${key} 新建 session`;
+  $<HTMLInputElement>("create-name").value = "";
+  setCreateStatus("none");
+  $("create-form").hidden = false;
+  syncCreateHosts();
+  $<HTMLInputElement>("create-name").focus();
+}
+
+function closeCreate() {
+  creatingKey = null;
+  createBusy = false;
+  $("create-form").hidden = true;
+}
+
+async function submitCreate() {
+  const g = creatingGroup();
+  const hosts = g ? createHostsFor(g) : [];
+  const host = hosts.length > 1 ? $<HTMLSelectElement>("create-host").value : hosts[0];
+  const sibling = g && host ? siblingFor(g, host) : undefined;
+  if (!host || !sibling) {
+    setCreateStatus("error", "target_not_allowed");
+    return;
+  }
+  const name = $<HTMLInputElement>("create-name").value.trim();
+  createBusy = true;
+  syncCreateHosts();
+  setCreateStatus("pending", "建立中…");
+  const r = await cmd(host, "create", name ? { target: sibling.address, text: name } : { target: sibling.address });
+  createBusy = false;
+  const fb = createFeedback(r);
+  if (!r.ok) {
+    setCreateStatus("error", fb.text);
+    syncCreateHosts();
+    return;
+  }
+  closeCreate();
+  showListFeedback(fb);
+  const address = (r.data as { address?: unknown } | null)?.address;
+  if (typeof address === "string") select(host, address);
+}
+
+async function closeSelected() {
+  if (!selected) return;
+  const { host, address } = selected;
+  const label = findRow(model, host, address)?.label ?? address;
+  const seq = ++feedbackSeq;
+  showFeedback("pending", "關閉中…");
+  const r = await cmd(host, "close", { target: address });
+  const fb = closeFeedback(r, label);
+  if (!r.ok) {
+    if (seq === feedbackSeq) showFeedback(fb.kind, fb.text);
+    return;
+  }
+  if (selected && selected.host === host && selected.address === address) {
+    selected = null;
+    syncWatch();
+  }
+  showListFeedback(fb);
+  render();
+}
+
+function wireCreateAndClose() {
+  $("create-form").onsubmit = (e) => {
+    e.preventDefault();
+    if (!createBusy) void submitCreate();
+  };
+  $("create-cancel").onclick = () => closeCreate();
+  // Close needs two taps within 3 s, like interrupt.
+  const close = $<HTMLButtonElement>("close");
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  const disarm = () => {
+    close.dataset.armed = "false";
+    close.textContent = "關閉";
+  };
+  close.onclick = () => {
+    if (close.dataset.armed === "true") {
+      clearTimeout(armTimer);
+      disarm();
+      void closeSelected();
+      return;
+    }
+    close.dataset.armed = "true";
+    close.textContent = "再按一次關閉";
+    armTimer = setTimeout(disarm, 3000);
+  };
+}
+
 function wireListControls() {
   $<HTMLInputElement>("q").oninput = (e) => {
     opts = { ...opts, query: (e.target as HTMLInputElement).value };
@@ -434,6 +580,7 @@ function wireListControls() {
 
 function wire() {
   wireListControls();
+  wireCreateAndClose();
   $("back").onclick = () => {
     selected = null;
     syncWatch();

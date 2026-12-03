@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "create", "close"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -35,6 +35,10 @@ export const LIMITS = {
   watchRenewMs: 10_000,
   /** Most watch leases an agent holds at once. */
   maxWatches: 4,
+  /** `create` is refused at or above this many live local Claude Code terminals (22 measured on the MacBook, 2026-12-03). */
+  maxClaudeSessions: 40,
+  /** Maximum characters in a session name given to `create`. */
+  maxSessionNameChars: 64,
 } as const;
 
 export type ErrorCode =
@@ -44,7 +48,8 @@ export type ErrorCode =
   | "key_not_allowed"
   | "text_not_allowed"
   | "hc_failed"
-  | "watch_limit";
+  | "watch_limit"
+  | "session_limit";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
