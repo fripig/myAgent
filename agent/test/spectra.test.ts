@@ -211,7 +211,7 @@ test("Example: change fields — read from the change folder", async () => {
   assert.deepEqual(byName["bare"], { name: "bare", progress: null, proposer: null, createdAt: null, modifiedAt: null, docs: [] });
 });
 
-test("active skips its archive folder, and symlinked folders are not followed", async () => {
+test("active skips its archive folder; symlinked folders are not followed and symlinked files are not listed", async () => {
   const r = await tempRoot();
   const outside = await tempRoot();
   await put(join(outside, "secret/proposal.md"), "secret");
@@ -219,6 +219,7 @@ test("active skips its archive folder, and symlinked folders are not followed", 
   await mkdir(join(r, "openspec/changes/real"), { recursive: true });
   await symlink(join(outside, "secret"), join(r, "openspec/changes/linked"));
   await symlink(join(outside, "secret"), join(r, "openspec/changes/real/specs"));
+  await symlink(join(outside, "secret/proposal.md"), join(r, "openspec/changes/real/linked.md"));
   const data = await listSpectra(r, fakeGit(r).tool);
   assert.deepEqual(data.active.map((c) => c.name), ["real"]);
   assert.deepEqual(data.active[0]!.docs, []);
