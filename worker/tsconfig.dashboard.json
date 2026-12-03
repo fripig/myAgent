@@ -11,5 +11,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["src/dashboard", "test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "../shared"]
+  "include": ["src/dashboard", "test/grouping.test.ts", "test/feedback.test.ts", "test/screen.test.ts", "test/list-controls.test.ts", "test/create.test.ts", "test/collapse.test.ts", "test/issues.test.ts", "../shared"]
 }

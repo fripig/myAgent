@@ -108,6 +108,24 @@ describe("Command routing and results", () => {
     expect(cmd.origin).not.toBe("spoofed");
     closeAll(mm, ui);
   });
+
+  it("Issue number forwarded", async () => {
+    const mm = await connectAgent("bbb");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r2", host: "macmini", action: "create", target: "t4w", text: "#12 x", issue: 12 }));
+    const cmd = await mm.next((f) => f.type === "cmd");
+    expect(cmd.issue).toBe(12);
+    closeAll(mm, ui);
+  });
+
+  it("Non-numeric issue dropped", async () => {
+    const mm = await connectAgent("bbb");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r3", host: "macmini", action: "create", target: "t4w", issue: "12; rm -rf ~" }));
+    const cmd = await mm.next((f) => f.type === "cmd");
+    expect("issue" in cmd).toBe(false);
+    closeAll(mm, ui);
+  });
 });
 
 describe("Agent offline handling per host", () => {

@@ -5,6 +5,13 @@ import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type Mous
 import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
 import type { TermWatcher } from "./watch.ts";
+import { IssuesFailure, isAllowedIssue, issuePrompt, listIssues, providerOf, type FileReader, type Tool } from "./issues.ts";
+
+/** What `issues` needs: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
+export interface IssueDeps {
+  tool: Tool;
+  read?: FileReader;
+}
 
 /** A local herdr-core address such as `t4x`; remote (`macmini/t1`) and anything else is refused. */
 export const TARGET_PATTERN = /^t[0-9a-z]+$/;
@@ -53,10 +60,11 @@ function ok(cmd: CmdFrame, data: unknown): ResultFrame {
 }
 
 /** Run one command. Returns null for a frame too malformed to answer (no string `id`). */
-export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher): Promise<ResultFrame | null> {
+export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, issues?: IssueDeps): Promise<ResultFrame | null> {
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
   if ((cmd.action === "watch" || cmd.action === "unwatch" || cmd.action === "mouse") && !watcher) return fail(cmd, "action_not_allowed");
+  if (cmd.action === "issues" && !issues) return fail(cmd, "action_not_allowed");
 
   try {
     if (cmd.action === "list") {
@@ -96,6 +104,8 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher): P
         return ok(cmd, await hc.interrupt(target));
       case "create": {
         if (cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
+        if (cmd.issue !== undefined && !isAllowedIssue(cmd.issue)) return fail(cmd, "text_not_allowed");
+        if (cmd.issue !== undefined && !issues) return fail(cmd, "action_not_allowed");
         const live = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
         if (live.length >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
         const sibling = await hc.get(target);
@@ -103,7 +113,8 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher): P
         if (!dir) return fail(cmd, "hc_failed", "no working directory for target");
         const labels = sibling.labels as Record<string, unknown> | undefined;
         const space = typeof labels?.["herdr.space"] === "string" && labels["herdr.space"] !== "" ? (labels["herdr.space"] as string) : undefined;
-        return ok(cmd, await hc.create(dir, cmd.text, space));
+        const prompt = cmd.issue === undefined ? undefined : issuePrompt(await providerOf(dir, issues!.tool), cmd.issue);
+        return ok(cmd, await hc.create(dir, cmd.text, space, prompt));
       }
       case "close":
         await hc.close(target);
@@ -111,8 +122,14 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher): P
       case "watch":
         if ((await watcher!.watch(cmd.origin ?? "", target)) === "watch_limit") return fail(cmd, "watch_limit");
         return ok(cmd, { leaseMs: LIMITS.watchLeaseMs });
+      case "issues": {
+        const dir = siblingDir(await hc.get(target));
+        if (!dir) return fail(cmd, "issues_failed", "no working directory for target");
+        return ok(cmd, await listIssues(dir, issues!.tool, issues!.read));
+      }
     }
   } catch (err) {
+    if (err instanceof IssuesFailure) return fail(cmd, "issues_failed", err.detail);
     if (err instanceof HcFailure) return fail(cmd, "hc_failed", err.detail);
     return fail(cmd, "hc_failed", String(err).slice(0, LIMITS.hcStderrChars));
   }

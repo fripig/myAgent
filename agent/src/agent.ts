@@ -3,7 +3,7 @@
 import { createInterface } from "node:readline";
 import type { ChildProcess } from "node:child_process";
 import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
-import { handleCmd } from "./allowlist.ts";
+import { handleCmd, type IssueDeps } from "./allowlist.ts";
 import { TermWatcher } from "./watch.ts";
 import type { Attacher } from "./attach.ts";
 import { HcFailure } from "./hc.ts";
@@ -51,6 +51,8 @@ export interface AgentDeps {
   attacher: Attacher;
   connect(url: string, headers: Record<string, string>): WsLike;
   startEvents(): EventsProcess;
+  /** git/gh/glab runner for `issues` and `create` with an issue; without it `issues` is refused. */
+  issues?: IssueDeps;
   clock?: Clock;
   backoff?: Backoff;
   log?: (msg: string) => void;
@@ -184,7 +186,7 @@ export class Agent {
   }
 
   private async onCmd(frame: CmdFrame): Promise<void> {
-    const result = await handleCmd(frame, this.deps.hc, this.watcher);
+    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues);
     if (result) this.sendFrame(result);
     // A created or closed terminal changes the list: send it now rather than at the next minute.
     if (result?.ok && (frame.action === "create" || frame.action === "close")) await this.refreshSnapshot();

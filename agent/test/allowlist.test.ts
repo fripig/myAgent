@@ -5,6 +5,7 @@ import { handleCmd } from "../src/allowlist.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import { HcFailure } from "../src/hc.ts";
 import type { CmdFrame } from "../../shared/protocol.ts";
+import { createTool, type FileReader, type ProcessRunner } from "../src/issues.ts";
 
 // Real `hc ls --json` captured while t4x waited for a Bash approval (task 1.1):
 // t2 = zsh (local), t4x = claude-code live blocked (local), macmini/t1 = claude-code over the machine link.
@@ -38,8 +39,8 @@ function fakeHc(overrides: Partial<Hc> = {}) {
       calls.push(`interrupt ${t}`);
       return {};
     },
-    create: async (cwd, name, space) => {
-      calls.push(`create ${cwd} ${name ?? "-"} ${space ?? "-"}`);
+    create: async (cwd, name, space, prompt) => {
+      calls.push(`create ${cwd} ${name ?? "-"} ${space ?? "-"}${prompt === undefined ? "" : ` ${prompt}`}`);
       return { address: "t5a" };
     },
     close: async (t) => {
@@ -395,4 +396,149 @@ test("Mouse input: needs a watcher, and runs no hc command", async () => {
   const before = t.calls.length;
   await t.mouse({ kind: "press", button: "left", col: 1, row: 1 });
   assert.equal(t.calls.length, before);
+});
+
+// ---------- issues ----------
+
+/** A tool backed by a fake process: answers rev-parse, remote and the list; records argv after the shell prefix. */
+function fakeIssueTool(remote = "https://github.com/fripig/myAgent.git", list = "[]") {
+  const started: string[][] = [];
+  const run: ProcessRunner = async (argv) => {
+    const args = argv.slice(4);
+    started.push(args);
+    const stdout = args[1] === "rev-parse" ? "/Users/x/git/myAgent\n" : args[1] === "remote" ? `${remote}\n` : list;
+    return { stdout, stderr: "", code: 0, timedOut: false, overflow: false };
+  };
+  const read: FileReader = async () => {
+    throw new Error("ENOENT");
+  };
+  return { deps: { tool: createTool(run), read }, started };
+}
+
+test("Disallowed action starts no tool", async () => {
+  const { hc } = fakeHc();
+  const { deps, started } = fakeIssueTool();
+  const r = await handleCmd(cmd({ action: "exec", text: "ls" }), hc, undefined, deps);
+  assert.equal(r && !r.ok && r.error, "action_not_allowed");
+  assert.deepEqual(started, []);
+});
+
+test("Issues for a shell refused", async () => {
+  const { hc, calls } = fakeHc();
+  const { deps, started } = fakeIssueTool();
+  const r = await handleCmd(cmd({ action: "issues", target: "t2" }), hc, undefined, deps);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+  assert.deepEqual(started, []);
+});
+
+test("issues for a live claude-code target lists the issues of its directory's repository", async () => {
+  const { hc, calls } = withSibling({ cwd: "/a/other", foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent/sub" } });
+  const list = JSON.stringify([{ number: 12, title: "新增登入頁", labels: [{ name: "進行中" }], url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z" }]);
+  const { deps, started } = fakeIssueTool(undefined, list);
+  const r = await handleCmd(cmd({ action: "issues", target: "t4x" }), hc, undefined, deps);
+  assert.equal(r?.ok, true);
+  const data = r && r.ok ? (r.data as { root: string; provider: string; issues: unknown[] }) : undefined;
+  assert.equal(data?.root, "/Users/x/git/myAgent");
+  assert.equal(data?.provider, "github");
+  assert.deepEqual(data?.issues, [{ id: 12, title: "新增登入頁", url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z", status: "進行中" }]);
+  assert.deepEqual(calls, ["ls", "get t4x"]);
+  assert.deepEqual(started.map((a) => a[0]), ["git", "git", "gh"]);
+});
+
+test("issues reports issues_failed when the target has no directory", async () => {
+  const { hc } = fakeHc({ get: getWith({}) });
+  const { deps, started } = fakeIssueTool();
+  const r = await handleCmd(cmd({ action: "issues", target: "t4x" }), hc, undefined, deps);
+  assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "issues_failed", detail: "no working directory for target", origin: "o1" });
+  assert.deepEqual(started, []);
+});
+
+test("issues reports a tool failure as issues_failed with its detail", async () => {
+  const { hc } = fakeHc({ get: getWith({ cwd: "/tmp" }) });
+  const run: ProcessRunner = async () => ({ stdout: "", stderr: "fatal: not a git repository", code: 128, timedOut: false, overflow: false });
+  const r = await handleCmd(cmd({ action: "issues", target: "t4x" }), hc, undefined, { tool: createTool(run) });
+  assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "issues_failed", detail: "not a git repository", origin: "o1" });
+});
+
+// ---------- create with an issue ----------
+
+const GITHUB_PROMPT_12 =
+  "請先用 `gh issue view 12 --json title,body,labels,comments` 讀取 issue #12 的內容與留言，摘要需求、驗收條件與待釐清的地方。摘要完先停下來等我指示，不要開始改程式碼。";
+const GITLAB_PROMPT_12 =
+  "請先用 `glab issue view 12 --comments` 讀取 issue #12 的內容與留言，摘要需求、驗收條件與待釐清的地方。摘要完先停下來等我指示，不要開始改程式碼。";
+
+test("Session created for a GitHub issue", async () => {
+  const { hc, calls } = withSibling({ foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent" } });
+  const { deps, started } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  const r = await handleCmd(cmd({ action: "create", target: "t4x", text: "#12 新增登入頁", issue: 12 }), hc, undefined, deps);
+  assert.equal(r?.ok, true);
+  assert.equal(calls.at(-1), `create /Users/x/git/myAgent #12 新增登入頁 - ${GITHUB_PROMPT_12}`);
+  assert.deepEqual(started, [["git", "remote", "get-url", "origin"]]);
+});
+
+test("Issue number refused", async () => {
+  const { hc, calls } = fakeHc({ get: getWith({ cwd: "/a" }) });
+  const { deps, started } = fakeIssueTool();
+  const r = await handleCmd(cmd({ action: "create", target: "t4x", issue: "12; rm -rf ~" as unknown as number }), hc, undefined, deps);
+  assert.equal(r && !r.ok && r.error, "text_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+  assert.deepEqual(started, []);
+});
+
+test("issue checks example table", async () => {
+  const cases: [unknown, string, "none" | "github" | "gitlab" | "refused"][] = [
+    [undefined, "https://github.com/a/b", "none"],
+    [12, "git@github.com:a/b.git", "github"],
+    [12, "https://gitlab.example.com/a/b.git", "gitlab"],
+    [12, "", "gitlab"], // git fails
+    [999999, "https://github.com/a/b", "github"],
+    [0, "https://github.com/a/b", "refused"],
+    [1000000, "https://github.com/a/b", "refused"],
+    [1.5, "https://github.com/a/b", "refused"],
+    ["12", "https://github.com/a/b", "refused"],
+  ];
+  for (const [issue, remote, want] of cases) {
+    const { hc, calls } = fakeHc({ get: getWith({ cwd: "/a" }) });
+    const started: string[][] = [];
+    const run: ProcessRunner = async (argv) => {
+      started.push(argv.slice(4));
+      return remote === ""
+        ? { stdout: "", stderr: "fatal: not a git repository", code: 128, timedOut: false, overflow: false }
+        : { stdout: `${remote}\n`, stderr: "", code: 0, timedOut: false, overflow: false };
+    };
+    const frame = issue === undefined ? cmd({ action: "create", target: "t4x" }) : cmd({ action: "create", target: "t4x", issue: issue as number });
+    const r = await handleCmd(frame, hc, undefined, { tool: createTool(run) });
+    const label = JSON.stringify([issue, remote]);
+    if (want === "refused") {
+      assert.equal(r && !r.ok && r.error, "text_not_allowed", label);
+      assert.ok(!calls.some((c) => c.startsWith("get") || c.startsWith("create")), label);
+      continue;
+    }
+    assert.equal(r?.ok, true, label);
+    const last = calls.at(-1)!;
+    if (want === "none") {
+      assert.equal(last, "create /a - -", label);
+      assert.deepEqual(started, [], label);
+    } else {
+      const n = issue as number;
+      const viewed = want === "github" ? `gh issue view ${n} --json title,body,labels,comments` : `glab issue view ${n} --comments`;
+      assert.ok(last.startsWith(`create /a - - 請先用 \`${viewed}\` 讀取 issue #${n} 的內容`), `${label} ${last}`);
+      if (n === 12) assert.equal(last, `create /a - - ${want === "github" ? GITHUB_PROMPT_12 : GITLAB_PROMPT_12}`, label);
+    }
+  }
+});
+
+test("create with an issue is refused when the agent was started without a tool", async () => {
+  const { hc, calls } = fakeHc({ get: getWith({ cwd: "/a" }) });
+  const r = await handleCmd(cmd({ action: "create", target: "t4x", issue: 12 }), hc);
+  assert.equal(r && !r.ok && r.error, "action_not_allowed");
+  assert.ok(!calls.some((c) => c.startsWith("create")));
+});
+
+test("issues is refused when the agent was started without a tool", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "issues", target: "t4x" }), hc);
+  assert.equal(r && !r.ok && r.error, "action_not_allowed");
+  assert.deepEqual(calls, []);
 });

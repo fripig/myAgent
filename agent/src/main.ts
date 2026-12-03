@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Agent, eventsFromChild, type AgentConfig, type WsLike } from "./agent.ts";
 import { createHc, execRunner, spawnEvents } from "./hc.ts";
 import { createAttacher, spawnConnect } from "./attach.ts";
+import { createTool, execProcessRunner } from "./issues.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
 
@@ -49,6 +50,7 @@ const agent = new Agent({
   attacher: createAttacher(() => spawnConnect(hcPath)),
   connect: (url, headers) => new WebSocket(url, { headers } as unknown as string[]) as unknown as WsLike,
   startEvents: () => eventsFromChild(spawnEvents(hcPath)),
+  issues: { tool: createTool(execProcessRunner()) },
 });
 agent.start();
 

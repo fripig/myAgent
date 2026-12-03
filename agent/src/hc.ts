@@ -99,8 +99,11 @@ export interface Hc {
   send(target: string, text: string): Promise<unknown>;
   keys(target: string, key: string): Promise<unknown>;
   interrupt(target: string): Promise<unknown>;
-  /** Start Claude Code in `cwd`, in Herdr desktop space `space` when given; returns the new address. */
-  create(cwd: string, name: string | undefined, space: string | undefined): Promise<{ address: string }>;
+  /**
+   * Start Claude Code in `cwd`, in Herdr desktop space `space` when given, with `prompt` as its
+   * first message when given; returns the new address.
+   */
+  create(cwd: string, name: string | undefined, space: string | undefined, prompt?: string): Promise<{ address: string }>;
   /** End the terminal's program, then remove it (this closes its Herdr desktop tab). */
   close(target: string): Promise<unknown>;
 }
@@ -143,11 +146,13 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
     async interrupt(target) {
       return json(await call("interrupt", ["--json", target]));
     },
-    async create(cwd, name, space) {
+    async create(cwd, name, space, prompt) {
       const args = ["--bg", "--json", "--no-parent", "--cwd", cwd];
       if (space !== undefined) args.push("--label", `herdr.space=${space}`);
       args.push("--", ...CREATE_ARGV);
       if (name !== undefined) args.push("-n", name);
+      // claude's positional prompt: the session starts with this message. Only agent-built text reaches here.
+      if (prompt !== undefined) args.push(prompt);
       const out = json(await call("run", args)) as { address?: unknown };
       if (typeof out?.address !== "string" || out.address === "") throw new HcFailure("hc run printed no address");
       return { address: out.address };

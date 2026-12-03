@@ -92,6 +92,7 @@
             <button id="font-auto" class="ghost font-btn" type="button" aria-label="自動字型大小" aria-pressed="true">自動</button>
             <button id="font-larger" class="ghost font-btn" type="button" aria-label="放大字型">A+</button>
           </div>
+          <button id="issues-open" class="chip" type="button">Issues</button>
           <button id="refresh" class="ghost" type="button" aria-label="重新連接畫面">↻</button>
         </div>
         <p id="p-offline" class="offline-note" hidden>這台主機目前離線，無法操作。</p>
@@ -122,6 +123,19 @@
             <button id="send" type="submit" class="primary">送出</button>
           </div>
         </form>
+      </section>
+
+      <section id="issues" class="panel issues" hidden aria-label="Issues">
+        <div class="panel-head">
+          <button id="i-back" class="ghost" type="button" aria-label="返回 session">←</button>
+          <div class="panel-title">
+            <strong id="i-title">Issues</strong>
+            <span id="i-meta" class="meta"></span>
+          </div>
+          <button id="i-refresh" class="chip" type="button">重新整理</button>
+        </div>
+        <p id="i-status" class="i-status" role="status" aria-live="polite" hidden></p>
+        <div id="i-groups" class="i-groups"></div>
       </section>
     </main>
   </body>

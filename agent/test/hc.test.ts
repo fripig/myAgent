@@ -115,6 +115,15 @@ test("create without name or space adds no -n and no --label", async () => {
   assert.deepEqual(calls, [["run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--", ...LOGIN]]);
 });
 
+test("create with a first prompt appends it as the last argv element, after the name or after csr", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5d"}' });
+  const hc = createHc(run);
+  await hc.create("/a/b", "#12 x", undefined, "請先用 `gh issue view 12` 讀取");
+  await hc.create("/a/b", undefined, undefined, "請讀");
+  assert.deepEqual(calls[0]!.slice(-4), ["csr", "-n", "#12 x", "請先用 `gh issue view 12` 讀取"]);
+  assert.deepEqual(calls[1]!.slice(-2), ["csr", "請讀"]);
+});
+
 test("Shell injection in the name stays one argument", async () => {
   const evil = 'x"; rm -rf ~; echo "';
   const { run, calls } = fakeRunner({ stdout: '{"address":"t5c"}' });

@@ -23,6 +23,8 @@
 - **滑鼠**：程式有開啟滑鼠回報時（例如支援滑鼠的 TUI），點擊、觸控點一下、滾輪、上下滑動都會送進程式；沒開時，滾輪和滑動只捲動網頁上的歷史，不會送出任何東西。
 - 右上角 ↻ 會重新連接畫面串流，從完整畫面重新開始。
 
+session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派給你的 open issue（`origin` 在 github.com 用 `gh`，其他用 `glab`），依 repo 根目錄 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的「## Issue 狀態」清單分組，沒有這段就用預設的 `進行中`／`檢驗中`／`測試站待檢驗`／`正式站待檢驗`／`已上線待檢驗`／`可處理`／`討論中`／`已完成`，最後一項預設收起。點票號開 issue 頁；`↪` 列出同一台電腦、同一個 repo 裡名稱或路徑提到這張票（`#12`、`gl-12-`、`issue 12`…）的 session，點了切過去；`▶` 開一個叫 `#<id> <標題>` 的新 session，第一句固定是請 Claude 讀這張 issue 和留言、摘要後停下。主機上要裝好並登入 `gh` 或 `glab`。
+
 ## 安全模型
 
 - **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
@@ -32,12 +34,14 @@
   - 除了 `/agent` 以外的路徑（網頁、`/ws`），JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
   - `/agent` 另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
 - **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受這些動作：
-  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`；
+  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`；
   - 只會執行 `hc` 的 `ls`、`events`、`get`、`read`、`send`、`keys`、`interrupt`、`run`、`kill`、`rm`、`connect`。`connect` 只用來呼叫 `hello` 和 `terminal.attach`，替畫面串流開一條連線；
   - 只能對 `claude-code` 而且還活著的終端機操作；
   - 按鍵限定 1–9、enter、esc、up、down、tab、end；網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
   - **滑鼠（`mouse`）**：網頁只送「哪種動作、哪個鍵、第幾欄第幾列」，agent 自己組出滑鼠的 escape sequence。只有在這個網頁正在看這個 session、程式自己開了滑鼠回報、位置在畫面內時才會送，不接受網頁傳來的任何原始位元組。
 - **新建 session（`create`）**：網頁只指定同一台電腦上一個現有的 Claude Code session，新 session 開在它的資料夾、同一個 Herdr 桌面版 space。agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`，名稱最多 64 字、單獨一個參數。網頁不能指定路徑、程式或參數。每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
+  - 帶 issue 編號（1–999999 的整數）時，agent 在名稱後面多加一個參數當第一句 prompt，內容固定，只有編號和 `gh`／`glab` 會變；網頁不能指定 prompt 文字。
+- **列出 issue（`issues`）**：只對活著的 Claude Code session 的資料夾執行。除了 `hc`，agent 只會啟動 `/bin/zsh -lc 'exec "$@"' csr` 加上這幾組固定指令：`git rev-parse --show-toplevel`、`git remote get-url origin`、`gh issue list --assignee @me …`、`glab issue list --assignee=@me …`，每次最多 12 秒、輸出最多 1 MiB。只讀 repo 根目錄的 `CLAUDE.md` 解析狀態清單，不回傳檔案內容。不會改 issue。
 - **關閉 session（`close`）**：對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。網頁要連按兩次「關閉」。對話之後仍可在該資料夾用 `claude --resume` 接回。
 - **沒有一般 shell**。
 
@@ -45,6 +49,7 @@
 
 - **能通過 Access 的人可以在電腦上啟動新的 Claude 程序，也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權。
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
+- **能通過 Access 的人可以看到你在這些 repo 被指派的 issue 標題**，因為 agent 用主機上 `gh`／`glab` 的登入身分讀取。
 - **service token 放在兩台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
 - **service token 一年後到期**（目前那組到 2027-12-02）。到期前要在 Zero Trust 輪替，並更新兩台電腦的設定檔。
 

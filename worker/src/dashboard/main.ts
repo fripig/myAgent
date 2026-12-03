@@ -1,8 +1,9 @@
 // Dashboard page script, bundled to public/app.js by `npm run build:ui`.
 
 import "@xterm/xterm/css/xterm.css";
-import { ALLOWED_KEYS, LIMITS, parseFrame, type MouseEvent, type ResultFrame, type TermFrame } from "../../../shared/protocol.ts";
+import { ALLOWED_KEYS, LIMITS, parseFrame, type IssueItem, type IssuesData, type MouseEvent, type ResultFrame, type TermFrame } from "../../../shared/protocol.ts";
 import { createScreen, type Screen } from "./screen.ts";
+import { asIssuesData, groupIssues, issueSessionName, issuesHeader, sessionsForIssue } from "./issues.ts";
 import {
   PENDING_FEEDBACK,
   PREFS_KEY,
@@ -145,7 +146,9 @@ function cmd(
     text?: string;
     key?: string;
     mouse?: MouseEvent;
+    issue?: number;
   } = {},
+  timeoutMs: number = LIMITS.resultTimeoutMs,
 ): Promise<ResultFrame> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
@@ -156,7 +159,7 @@ function cmd(
     const timer = setTimeout(() => {
       pending.delete(id);
       resolve({ type: "result", id, ok: false, error: "hc_failed", detail: "timed out" });
-    }, LIMITS.resultTimeoutMs);
+    }, timeoutMs);
     pending.set(id, { resolve, timer });
     ws.send(JSON.stringify({ type: "cmd", id, host, action, ...extra }));
   });
@@ -332,6 +335,14 @@ function currentRow(): Row | undefined {
 
 function renderPanel() {
   const panel = $("panel");
+  $("issues").hidden = !issueView;
+  if (issueView) {
+    // The issue view takes the panel's place until ← returns to the session.
+    panel.hidden = true;
+    document.body.classList.add("has-panel");
+    renderIssues();
+    return;
+  }
   if (!selected) {
     panel.hidden = true;
     document.body.classList.remove("has-panel");
@@ -347,7 +358,7 @@ function renderPanel() {
   msg.hidden = !r?.statusMsg;
   msg.textContent = r?.statusMsg ?? "";
   $("p-offline").hidden = online;
-  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh")) {
+  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open")) {
     el.disabled = !online;
   }
   renderAnswer();
@@ -728,6 +739,7 @@ function onTerm(f: TermFrame) {
 }
 
 function select(host: string, address: string) {
+  issueView = null;
   selected = { host, address };
   syncWatch(); // stops watching the previous session and starts watching this one
   termState = null;
@@ -912,6 +924,182 @@ function wireCreateAndClose() {
   };
 }
 
+// ---------- issue view ----------
+
+interface IssueViewState {
+  host: string;
+  /** The session the view was opened from: `issues` and ▶ act beside it. */
+  target: string;
+  /** Bumped per request so a late result of an older one is dropped. */
+  seq: number;
+  loading: boolean;
+  data?: IssuesData;
+  fetchedAt?: string;
+  error?: string;
+  /** Collapsed statuses; null until the first list arrives (then the done status). */
+  collapsed: Set<string> | null;
+  starting: boolean;
+  startError?: string;
+}
+
+let issueView: IssueViewState | null = null;
+
+const errorText = (r: ResultFrame): string => (r.ok ? "" : r.detail ? `${r.error}: ${r.detail}` : r.error);
+
+function openIssues() {
+  if (!selected) return;
+  issueView = { host: selected.host, target: selected.address, seq: 0, loading: false, collapsed: null, starting: false };
+  void loadIssues();
+}
+
+async function loadIssues() {
+  const v = issueView;
+  if (!v) return;
+  const seq = ++v.seq;
+  v.loading = true;
+  render();
+  const r = await cmd(v.host, "issues", { target: v.target }, LIMITS.issuesResultTimeoutMs);
+  if (issueView !== v || v.seq !== seq) return;
+  v.loading = false;
+  const data = r.ok ? asIssuesData(r.data) : undefined;
+  if (data) {
+    v.data = data;
+    v.error = undefined;
+    v.fetchedAt = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+    v.collapsed ??= new Set([data.board.done]);
+  } else {
+    v.error = r.ok ? "issues_failed: unexpected reply" : errorText(r);
+  }
+  render();
+}
+
+async function startIssue(issue: IssueItem) {
+  const v = issueView;
+  if (!v || v.starting) return;
+  v.starting = true;
+  v.startError = undefined;
+  render();
+  const r = await cmd(v.host, "create", { target: v.target, text: issueSessionName(issue.id, issue.title), issue: issue.id });
+  if (issueView !== v) return;
+  v.starting = false;
+  const next = afterCreate(r);
+  if (next.select) {
+    showListFeedback(createFeedback(r));
+    select(v.host, next.select);
+    return;
+  }
+  v.startError = createFeedback(r).text;
+  render();
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function issueRow(v: IssueViewState, issue: IssueItem, root: string, online: boolean): HTMLLIElement {
+  const li = el("li", "i-issue");
+  const line = el("div", "i-line");
+  let id: HTMLElement;
+  if (issue.url.startsWith("https://")) {
+    const a = el("a", "i-id", `#${issue.id}`);
+    a.href = issue.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    id = a;
+  } else {
+    id = el("span", "i-id", `#${issue.id}`);
+  }
+  const title = el("span", "i-text", issue.title);
+  title.title = issue.title;
+  const start = el("button", "i-start", "▶");
+  start.type = "button";
+  start.setAttribute("aria-label", `為 #${issue.id} 開新 session`);
+  start.disabled = !online || v.starting;
+  start.onclick = () => void startIssue(issue);
+  line.append(id, title, start);
+  li.append(line);
+  for (const s of sessionsForIssue(model, v.host, root, issue.id)) {
+    const b = el("button", "i-session", `↪ ${s.label} · ${s.status}`);
+    b.type = "button";
+    b.onclick = () => select(s.host, s.address);
+    li.append(b);
+  }
+  return li;
+}
+
+function renderIssues() {
+  const v = issueView;
+  if (!v) return;
+  const online = Boolean(model.hosts.get(v.host)?.online) && ws?.readyState === WebSocket.OPEN;
+  $("i-title").textContent = v.data ? issuesHeader(v.data) : "Issues";
+  $("i-meta").textContent = [v.host, v.fetchedAt ? `更新於 ${v.fetchedAt}` : ""].filter(Boolean).join(" · ");
+  $<HTMLButtonElement>("i-refresh").disabled = !online || v.loading;
+
+  const status = $("i-status");
+  const msg: [string, string] | null = v.loading
+    ? ["pending", "讀取中…"]
+    : v.error
+      ? ["error", v.error]
+      : v.starting
+        ? ["pending", "建立中…"]
+        : v.startError
+          ? ["error", v.startError]
+          : !online
+            ? ["error", "這台主機目前離線，無法操作。"]
+            : v.data && v.data.issues.length === 0
+              ? ["pending", "沒有指派給你的 open issue。"]
+              : null;
+  status.hidden = msg === null;
+  status.dataset.kind = msg?.[0] ?? "";
+  status.textContent = msg?.[1] ?? "";
+
+  const box = $("i-groups");
+  if (!v.data) {
+    box.replaceChildren();
+    return;
+  }
+  const { data } = v;
+  const collapsed = v.collapsed ?? new Set<string>();
+  box.replaceChildren(
+    ...groupIssues(data.board, data.issues).map((g) => {
+      const sec = el("div", g.done ? "i-group done" : "i-group");
+      const h = el("h2", "");
+      const toggle = el("button", "i-toggle", `${collapsed.has(g.status) ? "▸" : "▾"} ${g.status}（${g.issues.length}）`);
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(!collapsed.has(g.status)));
+      if (g.color) toggle.style.color = g.color;
+      toggle.onclick = () => {
+        const set = new Set(collapsed);
+        if (set.has(g.status)) set.delete(g.status);
+        else set.add(g.status);
+        v.collapsed = set;
+        render();
+      };
+      h.append(toggle);
+      sec.append(h);
+      if (!collapsed.has(g.status)) {
+        const ul = el("ul", "rows");
+        ul.append(...g.issues.map((i) => issueRow(v, i, data.root, online)));
+        sec.append(ul);
+      }
+      return sec;
+    }),
+  );
+}
+
+function wireIssues() {
+  $("issues-open").onclick = () => openIssues();
+  $("i-refresh").onclick = () => void loadIssues();
+  $("i-back").onclick = () => {
+    issueView = null;
+    render();
+    screen?.fit(); // the panel was hidden while the issue view was open
+  };
+}
+
 function wireListControls() {
   $<HTMLInputElement>("q").oninput = (e) => {
     opts = { ...opts, query: (e.target as HTMLInputElement).value };
@@ -949,6 +1137,7 @@ function wire() {
   wireScreenInput();
   wireListControls();
   wireCreateAndClose();
+  wireIssues();
   $("back").onclick = () => {
     selected = null;
     syncWatch();

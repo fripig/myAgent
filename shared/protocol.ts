@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -41,6 +41,16 @@ export const LIMITS = {
   termFlushMs: 50,
   /** Most decoded bytes of terminal output in one `term` frame. */
   termMaxBytes: 32 * 1024,
+  /** Timeout for each git, gh or glab call made by `issues` or by `create` with an issue. */
+  toolTimeoutMs: 12_000,
+  /** Largest stdout accepted from one tool call. */
+  toolMaxBytes: 1_048_576,
+  /** Most issues returned by `issues`. */
+  maxIssues: 100,
+  /** How long the dashboard waits for an `issues` result (estimate: up to three sequential tool calls). */
+  issuesResultTimeoutMs: 40_000,
+  /** Largest issue number accepted by `create`. */
+  maxIssueId: 999_999,
 } as const;
 
 export type ErrorCode =
@@ -52,7 +62,8 @@ export type ErrorCode =
   | "hc_failed"
   | "watch_limit"
   | "session_limit"
-  | "mouse_not_allowed";
+  | "mouse_not_allowed"
+  | "issues_failed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -89,8 +100,41 @@ export interface CmdFrame {
   text?: string;
   key?: string;
   mouse?: MouseEvent;
+  /** Issue number for `create`: the new session starts by reading this issue. */
+  issue?: number;
   origin?: string;
 }
+
+/** Board statuses in flow order; the last one is `done`. */
+export interface IssueBoard {
+  statuses: string[];
+  /** Colour per non-done status. */
+  colors: Record<string, string>;
+  done: string;
+}
+
+export interface IssueItem {
+  id: number;
+  title: string;
+  /** https:// URL of the issue page, or "" when the CLI gave none usable. */
+  url: string;
+  updatedAt: string;
+  /** The first label that is a board status, else NO_STATUS. */
+  status: string;
+}
+
+export type IssueProvider = "github" | "gitlab";
+
+/** `data` of a successful `issues` result. */
+export interface IssuesData {
+  root: string;
+  provider: IssueProvider;
+  board: IssueBoard;
+  issues: IssueItem[];
+}
+
+/** Status of an issue carrying no board label. */
+export const NO_STATUS = "（無狀態）";
 
 // Agent → hub → browser.
 export interface ResultOk {

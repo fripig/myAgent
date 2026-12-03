@@ -101,6 +101,8 @@ export class Hub extends DurableObject<Env> {
       if (cmd.text !== undefined) out.text = cmd.text;
       if (cmd.key !== undefined) out.key = cmd.key;
       if (cmd.mouse !== undefined) out.mouse = cmd.mouse;
+      // The agent re-checks the range; the hub only keeps non-numbers from reaching it.
+      if (typeof cmd.issue === "number") out.issue = cmd.issue;
       agent.send(JSON.stringify(out));
       return;
     }
