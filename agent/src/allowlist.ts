@@ -1,10 +1,10 @@
 // The only way a command from the hub reaches herdr-core. Enforced here, on the host, so that a
 // compromised Worker or dashboard still cannot get past it.
 
-import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type ResultFrame } from "../../shared/protocol.ts";
+import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type MouseEvent, type ResultFrame } from "../../shared/protocol.ts";
 import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
-import type { ScreenWatcher } from "./watch.ts";
+import type { TermWatcher } from "./watch.ts";
 
 /** A local herdr-core address such as `t4x`; remote (`macmini/t1`) and anything else is refused. */
 export const TARGET_PATTERN = /^t[0-9a-z]+$/;
@@ -53,10 +53,10 @@ function ok(cmd: CmdFrame, data: unknown): ResultFrame {
 }
 
 /** Run one command. Returns null for a frame too malformed to answer (no string `id`). */
-export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher): Promise<ResultFrame | null> {
+export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher): Promise<ResultFrame | null> {
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
-  if ((cmd.action === "watch" || cmd.action === "unwatch") && !watcher) return fail(cmd, "action_not_allowed");
+  if ((cmd.action === "watch" || cmd.action === "unwatch" || cmd.action === "mouse") && !watcher) return fail(cmd, "action_not_allowed");
 
   try {
     if (cmd.action === "list") {
@@ -69,6 +69,11 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
     if (typeof target !== "string" || !TARGET_PATTERN.test(target)) return fail(cmd, "target_not_allowed");
     if (cmd.action === "key" && !isAllowedKey(cmd.key)) return fail(cmd, "key_not_allowed");
     if (cmd.action === "send" && !isAllowedText(cmd.text)) return fail(cmd, "text_not_allowed");
+    // Mouse input goes only into the caller's own watch stream, which was target-checked by `watch`.
+    if (cmd.action === "mouse") {
+      if (watcher!.mouse(cmd.origin ?? "", target, cmd.mouse as MouseEvent) !== "ok") return fail(cmd, "mouse_not_allowed");
+      return ok(cmd, {});
+    }
     // Ending a lease needs no live target: the terminal may already be gone.
     if (cmd.action === "unwatch") {
       watcher!.unwatch(cmd.origin ?? "", target);
@@ -104,7 +109,7 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: ScreenWatcher):
         await hc.close(target);
         return ok(cmd, { closed: target });
       case "watch":
-        if (watcher!.watch(cmd.origin ?? "", target) === "watch_limit") return fail(cmd, "watch_limit");
+        if ((await watcher!.watch(cmd.origin ?? "", target)) === "watch_limit") return fail(cmd, "watch_limit");
         return ok(cmd, { leaseMs: LIMITS.watchLeaseMs });
     }
   } catch (err) {

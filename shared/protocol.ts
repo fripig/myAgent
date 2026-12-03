@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "create", "close"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -27,8 +27,6 @@ export const LIMITS = {
   hcStderrChars: 500,
   /** How long the dashboard waits for a result before showing a timeout. */
   resultTimeoutMs: 15_000,
-  /** How often the agent reads a watched screen. */
-  screenPollMs: 500,
   /** How long a `watch` lasts without renewal. */
   watchLeaseMs: 30_000,
   /** How often the dashboard renews a `watch`. */
@@ -39,6 +37,10 @@ export const LIMITS = {
   maxClaudeSessions: 40,
   /** Maximum characters in a session name given to `create`. */
   maxSessionNameChars: 64,
+  /** How long the agent gathers a watch stream's output before sending one `term` frame. */
+  termFlushMs: 50,
+  /** Most decoded bytes of terminal output in one `term` frame. */
+  termMaxBytes: 32 * 1024,
 } as const;
 
 export type ErrorCode =
@@ -49,7 +51,8 @@ export type ErrorCode =
   | "text_not_allowed"
   | "hc_failed"
   | "watch_limit"
-  | "session_limit";
+  | "session_limit"
+  | "mouse_not_allowed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -65,6 +68,17 @@ export interface Terminal {
   statusMsg?: string;
 }
 
+export const MOUSE_KINDS = ["press", "release", "wheel-up", "wheel-down"] as const;
+export const MOUSE_BUTTONS = ["left", "middle", "right"] as const;
+
+/** One mouse event over a watched screen; `col` and `row` count from 1. */
+export interface MouseEvent {
+  kind: (typeof MOUSE_KINDS)[number];
+  button: (typeof MOUSE_BUTTONS)[number];
+  col: number;
+  row: number;
+}
+
 // Browser → hub, and hub → agent (with `origin` added by the hub).
 export interface CmdFrame {
   type: "cmd";
@@ -74,6 +88,7 @@ export interface CmdFrame {
   target?: string;
   text?: string;
   key?: string;
+  mouse?: MouseEvent;
   origin?: string;
 }
 
@@ -110,18 +125,18 @@ export interface StatusFrame {
 }
 
 // Agent → hub (with `origin`) → the one watching browser (with `host`, without `origin`).
-export interface ScreenFrame {
-  type: "screen";
+export interface TermFrame {
+  type: "term";
   origin?: string;
   host?: string;
   target: string;
   seq: number;
-  /** All lines; sent as a lease's first frame. */
-  full?: string[];
-  /** `[index, text]` for lines whose text changed; used with `length`. */
-  changes?: [number, string][];
-  /** Line count after applying `changes`. */
-  length?: number;
+  /** Set on a lease's first frame: the page clears its screen and starts over. */
+  reset?: true;
+  cols: number;
+  rows: number;
+  /** Raw terminal output, base64. */
+  data: string;
 }
 
 // Hub → browser.
@@ -131,7 +146,7 @@ export interface AgentFrame {
   online: boolean;
 }
 
-export type Frame = CmdFrame | ResultFrame | SnapshotFrame | StatusFrame | AgentFrame | ScreenFrame;
+export type Frame = CmdFrame | ResultFrame | SnapshotFrame | StatusFrame | AgentFrame | TermFrame;
 
 /** Parse a text frame; returns null for malformed JSON or a value without a string `type`. */
 export function parseFrame(text: string): Frame | null {

@@ -1,42 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyScreenFrame, composeScreen, watchPlan } from "../src/dashboard/model.ts";
-
-test("Apply changed lines", () => {
-  const live = { seq: 1, lines: ["a", "b", "c"] };
-  assert.deepEqual(applyScreenFrame(live, { type: "screen", target: "t4x", seq: 2, changes: [[1, "B"]], length: 3 }), {
-    seq: 2,
-    lines: ["a", "B", "c"],
-  });
-  assert.deepEqual(live.lines, ["a", "b", "c"], "input is not mutated");
-});
-
-test("Screen gets shorter, and longer", () => {
-  assert.deepEqual(applyScreenFrame({ seq: 2, lines: ["a", "b", "c"] }, { type: "screen", target: "t", seq: 3, changes: [], length: 2 }), {
-    seq: 3,
-    lines: ["a", "b"],
-  });
-  assert.deepEqual(applyScreenFrame({ seq: 3, lines: ["a"] }, { type: "screen", target: "t", seq: 4, changes: [[2, "c"]], length: 3 }), {
-    seq: 4,
-    lines: ["a", "", "c"],
-  });
-});
-
-test("a full frame replaces the live lines whatever came before", () => {
-  assert.deepEqual(applyScreenFrame(null, { type: "screen", target: "t", seq: 1, full: ["x", "y"] }), { seq: 1, lines: ["x", "y"] });
-  assert.deepEqual(applyScreenFrame({ seq: 9, lines: ["q"] }, { type: "screen", target: "t", seq: 1, full: ["z"] }), { seq: 1, lines: ["z"] });
-});
-
-test("Missed frame forces a full refresh", () => {
-  assert.equal(applyScreenFrame({ seq: 3, lines: ["a"] }, { type: "screen", target: "t", seq: 5, changes: [], length: 1 }), "resync");
-  assert.equal(applyScreenFrame(null, { type: "screen", target: "t", seq: 2, changes: [], length: 1 }), "resync");
-});
-
-test("history above, live screen replacing the last lines", () => {
-  assert.equal(composeScreen("h1\nh2\ns1\ns2\n", ["S1", "S2"]), "h1\nh2\nS1\nS2");
-  assert.equal(composeScreen("h1\nh2\ns1\ns2\n", null), "h1\nh2\ns1\ns2\n", "no live lines: history as read");
-  assert.equal(composeScreen("s1\n", ["S1", "S2", "S3"]), "S1\nS2\nS3", "live longer than history");
-});
+import { applyTermFrame, fitFontSize, termBytes, watchPlan } from "../src/dashboard/model.ts";
+import type { TermFrame } from "../../shared/protocol.ts";
 
 test("Hidden page stops watching; visible again watches again", () => {
   const k = { host: "macbook", target: "t4x" };
@@ -52,4 +17,231 @@ test("switching or closing the panel unwatches the old session", () => {
   assert.deepEqual(watchPlan(a, { selected: b, visible: true }), { unwatch: a, watch: b });
   assert.deepEqual(watchPlan(a, { selected: null, visible: true }), { unwatch: a });
   assert.deepEqual(watchPlan(a, { selected: { ...a }, visible: true }), {}, "same session: nothing to change");
+});
+
+// ---------- term frames (xterm.js screen) ----------
+
+const tf = (f: Partial<TermFrame>): TermFrame => ({ type: "term", host: "macbook", target: "t4x", seq: 1, cols: 154, rows: 41, data: "", ...f });
+
+test("Reset frame starts the screen", () => {
+  assert.deepEqual(applyTermFrame(null, tf({ seq: 1, reset: true, data: "UEFJTlQ=" })), {
+    kind: "reset",
+    next: { seq: 1, cols: 154, rows: 41 },
+    resize: true,
+  });
+  // A reset is accepted whatever seq came before.
+  assert.equal(applyTermFrame({ seq: 9, cols: 154, rows: 41 }, tf({ seq: 1, reset: true })).kind, "reset");
+});
+
+test("Frames in order are written", () => {
+  assert.deepEqual(applyTermFrame({ seq: 3, cols: 154, rows: 41 }, tf({ seq: 4 })), {
+    kind: "write",
+    next: { seq: 4, cols: 154, rows: 41 },
+    resize: false,
+  });
+});
+
+test("Missed frame forces a reset", () => {
+  assert.deepEqual(applyTermFrame({ seq: 3, cols: 154, rows: 41 }, tf({ seq: 5 })), { kind: "resync" });
+  assert.deepEqual(applyTermFrame(null, tf({ seq: 2 })), { kind: "resync" }, "a frame before any reset");
+});
+
+test("Size change follows the terminal", () => {
+  assert.deepEqual(applyTermFrame({ seq: 3, cols: 154, rows: 41 }, tf({ seq: 4, cols: 120, rows: 40 })), {
+    kind: "write",
+    next: { seq: 4, cols: 120, rows: 40 },
+    resize: true,
+  });
+});
+
+test("term data decodes from base64 to the raw bytes", () => {
+  assert.deepEqual([...termBytes("G1sxbQ==")], [0x1b, 0x5b, 0x31, 0x6d]);
+  assert.deepEqual([...termBytes("")], []);
+});
+
+test("the screen font shrinks to fit the panel, down to a minimum", () => {
+  // 0.6 em per column (monospace advance), 12 px preferred, 6 px minimum.
+  assert.equal(fitFontSize(80 * 0.6 * 12, 80), 12, "fits at the preferred size");
+  assert.equal(fitFontSize(400, 100), 400 / (100 * 0.6), "shrinks to the panel width");
+  assert.equal(fitFontSize(300, 200), 6, "never below the minimum; the screen scrolls sideways instead");
+});
+
+// ---------- stream-driven panel ----------
+
+import { readFileSync } from "node:fs";
+
+test("Answer an approval: the page never requests read, it relies on the live screen", () => {
+  const main = readFileSync(new URL("../src/dashboard/main.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /cmd\([^)]*["']read["']/, "no read command is sent");
+  assert.doesNotMatch(main, /readScreen/, "no read-the-screen helper remains");
+});
+
+// ---------- mouse input on the live screen ----------
+
+import { cellAt, clickEvents, mouseButton, scrollSteps } from "../src/dashboard/model.ts";
+
+const grid = { left: 100, top: 50, cellWidth: 7, cellHeight: 14, cols: 154, rows: 41 };
+
+test("Click while reporting is on", () => {
+  // Column 10, row 5: x inside [100 + 9*7, 100 + 10*7), y inside [50 + 4*14, 50 + 5*14).
+  const cell = cellAt(100 + 9 * 7 + 3, 50 + 4 * 14 + 2, grid);
+  assert.deepEqual(cell, { col: 10, row: 5 });
+  assert.deepEqual(clickEvents(true, cell, "left"), [
+    { kind: "press", button: "left", col: 10, row: 5 },
+    { kind: "release", button: "left", col: 10, row: 5 },
+  ]);
+});
+
+test("cells outside the grid and unknown buttons send nothing", () => {
+  assert.equal(cellAt(99, 60, grid), null);
+  assert.equal(cellAt(100 + 154 * 7, 60, grid), null);
+  assert.equal(cellAt(120, 50 + 41 * 14, grid), null);
+  assert.deepEqual([mouseButton(0), mouseButton(1), mouseButton(2), mouseButton(3)], ["left", "middle", "right", null]);
+  assert.deepEqual(clickEvents(true, null, "left"), []);
+});
+
+test("Wheel while reporting is off", () => {
+  assert.deepEqual(clickEvents(false, { col: 1, row: 1 }, "left"), [], "no mouse command while reporting is off");
+  // Scrolling down by two rows of wheel delta scrolls the local scrollback by 2.
+  assert.deepEqual(scrollSteps(0, 28, 14), { kind: "wheel-down", count: 2, rest: 0 });
+});
+
+test("Swipe while reporting is on", () => {
+  // An upward swipe of 3 rows moves content like scrolling down: 3 wheel-down steps.
+  assert.deepEqual(scrollSteps(0, 3 * 14, 14), { kind: "wheel-down", count: 3, rest: 0 });
+});
+
+test("scroll steps keep the remainder between events and go both ways", () => {
+  assert.deepEqual(scrollSteps(0, 10, 14), { kind: "wheel-down", count: 0, rest: 10 });
+  assert.deepEqual(scrollSteps(10, 10, 14), { kind: "wheel-down", count: 1, rest: 6 });
+  assert.deepEqual(scrollSteps(0, -30, 14), { kind: "wheel-up", count: 2, rest: -2 });
+});
+
+// ---------- screen font size control ----------
+
+import { parseScreenFont, SCREEN_FONT_KEY, stepScreenFont } from "../src/dashboard/model.ts";
+
+test("font size steps example table", () => {
+  assert.equal(stepScreenFont(8.4, "A+"), 9);
+  assert.equal(stepScreenFont(8.4, "A−"), 7);
+  assert.equal(stepScreenFont(6, "A−"), 6);
+  assert.equal(stepScreenFont(24, "A+"), 24);
+  assert.equal(stepScreenFont(14, "自動"), "auto");
+});
+
+test("Stored choice restored", () => {
+  assert.equal(SCREEN_FONT_KEY, "csr.screenFont");
+  assert.equal(parseScreenFont("14"), 14);
+  assert.equal(parseScreenFont('"auto"'), "auto");
+  assert.equal(parseScreenFont("auto"), "auto");
+});
+
+test("Invalid stored value", () => {
+  for (const v of ['"huge"', "huge", "5", "25", "9.5", "", null]) assert.equal(parseScreenFont(v), "auto", String(v));
+  assert.equal(parseScreenFont("6"), 6);
+  assert.equal(parseScreenFont("24"), 24);
+});
+
+// ---------- reading view ----------
+
+import { paletteColor, readingLines, type ReadLine } from "../src/dashboard/model.ts";
+
+const plain = (text: string, wrapped = false): ReadLine => ({ wrapped, runs: text ? [{ text }] : [] });
+const texts = (lines: ReadLine[]) => lines.map((l) => l.runs.map((r) => r.text).join(""));
+
+test("Continuation lines are joined", () => {
+  assert.deepEqual(texts(readingLines([plain("abc"), plain("def  ", true), plain(""), plain("")])), ["abcdef"]);
+});
+
+test("lines to reading text example table", () => {
+  assert.deepEqual(texts(readingLines([plain("a  "), plain("b")])), ["a", "b"]);
+  assert.deepEqual(texts(readingLines([plain("x"), plain("", true), plain("y")])), ["x", "y"]);
+});
+
+test("palette colours example table", () => {
+  assert.equal(paletteColor(196), "#ff0000");
+  assert.equal(paletteColor(16), "#000000");
+  assert.equal(paletteColor(231), "#ffffff");
+  assert.equal(paletteColor(244), "#808080");
+});
+
+test("Colours are kept: styles survive joining and trimming, equal styles merge", () => {
+  const red = { fg: "#ff0000", bg: "#123456" };
+  const lines = readingLines([
+    { wrapped: false, runs: [{ text: "R", ...red }, { text: "e", ...red }, { text: "d", bold: true }] },
+    { wrapped: true, runs: [{ text: "!  ", italic: true, underline: true }] },
+  ]);
+  assert.deepEqual(lines, [
+    {
+      wrapped: false,
+      runs: [
+        { text: "Re", fg: "#ff0000", bg: "#123456" },
+        { text: "d", bold: true },
+        { text: "!", italic: true, underline: true },
+      ],
+    },
+  ]);
+});
+
+// ---------- tall screen ----------
+
+import { atBottom, splitSwipe } from "../src/dashboard/model.ts";
+
+test("swipe split example table", () => {
+  assert.deepEqual(splitSwipe(100, 0, 500), { area: 100, scrollback: 0 });
+  assert.deepEqual(splitSwipe(100, 450, 500), { area: 50, scrollback: 50 });
+  assert.deepEqual(splitSwipe(-100, 30, 500), { area: -30, scrollback: -70 });
+  assert.deepEqual(splitSwipe(-100, 0, 0), { area: 0, scrollback: -100 });
+});
+
+test("Tall screen stays reachable: bottom detection keeps the screen pinned", () => {
+  // 120 rows in a 40-row area: scrollHeight 1680, clientHeight 560.
+  assert.equal(atBottom({ scrollTop: 1120, scrollHeight: 1680, clientHeight: 560 }), true);
+  assert.equal(atBottom({ scrollTop: 1100, scrollHeight: 1680, clientHeight: 560 }), true, "within a few px counts");
+  assert.equal(atBottom({ scrollTop: 400, scrollHeight: 1680, clientHeight: 560 }), false, "scrolled away");
+  assert.equal(atBottom({ scrollTop: 0, scrollHeight: 300, clientHeight: 560 }), true, "fits: always at the bottom");
+});
+
+// ---------- verify/review follow-ups ----------
+
+import { mouseAllowed, releaseCell, serializeScreenFont, stepEvents, wheelInput } from "../src/dashboard/model.ts";
+
+test("No mouse in the reading view", () => {
+  assert.equal(mouseAllowed(true, true), false, "reading view on, reporting on: nothing is sent");
+  assert.equal(mouseAllowed(true, false), true);
+  assert.equal(mouseAllowed(false, false), false);
+  assert.deepEqual(wheelInput({ reporting: true, reading: true, acc: 0, deltaPx: 28, cellHeight: 14, cell: { col: 3, row: 3 } }).events, []);
+});
+
+test("Wheel while reporting is off: local scroll, no mouse command", () => {
+  assert.deepEqual(wheelInput({ reporting: false, reading: false, acc: 5, deltaPx: 28, cellHeight: 14, cell: { col: 3, row: 3 } }), { events: [], local: true, rest: 0 });
+  const on = wheelInput({ reporting: true, reading: false, acc: 0, deltaPx: 30, cellHeight: 14, cell: { col: 3, row: 7 } });
+  assert.deepEqual(on, {
+    events: [
+      { kind: "wheel-down", button: "left", col: 3, row: 7 },
+      { kind: "wheel-down", button: "left", col: 3, row: 7 },
+    ],
+    local: false,
+    rest: 2,
+  });
+});
+
+test("Swipe while reporting is on: 3 wheel-down commands at column 4", () => {
+  const step = scrollSteps(0, 3 * 14, 14);
+  const events = stepEvents(step.kind, step.count, { col: 4, row: 20 });
+  assert.equal(events.length, 3);
+  for (const e of events) assert.deepEqual(e, { kind: "wheel-down", button: "left", col: 4, row: 20 });
+});
+
+test("Release outside the screen is sent at the last press", () => {
+  assert.deepEqual(releaseCell(null, { col: 10, row: 5 }), { col: 10, row: 5 });
+  assert.deepEqual(releaseCell({ col: 11, row: 6 }, { col: 10, row: 5 }), { col: 11, row: 6 });
+  assert.equal(releaseCell(null, null), null);
+});
+
+test("Larger from automatic stores 9", () => {
+  const next = stepScreenFont(8.4, "A+");
+  assert.equal(serializeScreenFont(next), "9");
+  assert.equal(parseScreenFont(serializeScreenFont(next)), 9);
+  assert.equal(parseScreenFont(serializeScreenFont("auto")), "auto");
 });

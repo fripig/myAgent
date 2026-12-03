@@ -2,7 +2,7 @@
 // all through the WebSocket Hibernation API so idle connections cost no duration.
 
 import { DurableObject } from "cloudflare:workers";
-import { parseFrame, type AgentFrame, type CmdFrame, type ResultFrame, type ScreenFrame, type SnapshotFrame, type StatusFrame } from "../../shared/protocol.ts";
+import { parseFrame, type AgentFrame, type CmdFrame, type ResultFrame, type SnapshotFrame, type StatusFrame, type TermFrame } from "../../shared/protocol.ts";
 import type { Env } from "./index.ts";
 
 type Attachment = { role: "ui"; id: string } | { role: "agent"; host: string };
@@ -100,6 +100,7 @@ export class Hub extends DurableObject<Env> {
       if (cmd.target !== undefined) out.target = cmd.target;
       if (cmd.text !== undefined) out.text = cmd.text;
       if (cmd.key !== undefined) out.key = cmd.key;
+      if (cmd.mouse !== undefined) out.mouse = cmd.mouse;
       agent.send(JSON.stringify(out));
       return;
     }
@@ -111,12 +112,12 @@ export class Hub extends DurableObject<Env> {
       if (typeof r.origin !== "string") return;
       const { origin, ...rest } = r;
       for (const target of this.ctx.getWebSockets(`id:${origin}`)) target.send(JSON.stringify(rest));
-    } else if (frame.type === "screen") {
-      // Live screen lines go to the one watching browser only, and are never stored.
-      const s = frame as ScreenFrame;
-      if (typeof s.origin !== "string") return;
-      const { origin, ...rest } = s;
-      const out: ScreenFrame = { ...rest, host };
+    } else if (frame.type === "term") {
+      // Terminal output goes to the one watching browser only, and is never stored.
+      const t = frame as TermFrame;
+      if (typeof t.origin !== "string") return;
+      const { origin, ...rest } = t;
+      const out: TermFrame = { ...rest, host };
       for (const target of this.ctx.getWebSockets(`id:${origin}`)) target.send(JSON.stringify(out));
     } else if (frame.type === "snapshot") {
       const snap = frame as SnapshotFrame;

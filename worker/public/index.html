@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#101418" />
     <title>Claude sessions</title>
+    <link rel="stylesheet" href="/app.css" />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
   </head>
@@ -85,11 +86,18 @@
             <strong id="p-label"></strong>
             <span id="p-meta" class="meta"></span>
           </div>
-          <button id="refresh" class="ghost" type="button" aria-label="重新讀取畫面">↻</button>
+          <button id="read-toggle" class="ghost font-btn" type="button" aria-pressed="false" aria-label="閱讀模式（自動換行）">閱讀</button>
+          <div class="font-size" role="group" aria-label="字型大小">
+            <button id="font-smaller" class="ghost font-btn" type="button" aria-label="縮小字型">A−</button>
+            <button id="font-auto" class="ghost font-btn" type="button" aria-label="自動字型大小" aria-pressed="true">自動</button>
+            <button id="font-larger" class="ghost font-btn" type="button" aria-label="放大字型">A+</button>
+          </div>
+          <button id="refresh" class="ghost" type="button" aria-label="重新連接畫面">↻</button>
         </div>
         <p id="p-offline" class="offline-note" hidden>這台主機目前離線，無法操作。</p>
         <p id="p-msg" class="status-msg" hidden></p>
-        <pre id="screen" class="screen" tabindex="0"></pre>
+        <div id="term-screen" class="screen" aria-label="終端機畫面"></div>
+        <div id="read-view" class="read-view" aria-label="閱讀模式" hidden></div>
         <p id="p-error" class="error" role="status" hidden></p>
         <p id="p-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
         <div class="keys" role="group" aria-label="按鍵">

@@ -1,12 +1,30 @@
 // Dashboard page script, bundled to public/app.js by `npm run build:ui`.
 
-import { ALLOWED_KEYS, LIMITS, parseFrame, type ResultFrame, type ScreenFrame } from "../../../shared/protocol.ts";
+import "@xterm/xterm/css/xterm.css";
+import { ALLOWED_KEYS, LIMITS, parseFrame, type MouseEvent, type ResultFrame, type TermFrame } from "../../../shared/protocol.ts";
+import { createScreen, type Screen } from "./screen.ts";
 import {
   PENDING_FEEDBACK,
   PREFS_KEY,
   actionFeedback,
   applyFrame,
-  applyScreenFrame,
+  applyTermFrame,
+  cellAt,
+  clickEvents,
+  mouseButton,
+  scrollSteps,
+  mouseAllowed,
+  stepEvents,
+  wheelInput,
+  releaseCell,
+  serializeScreenFont,
+  atBottom,
+  splitSwipe,
+  readingLines,
+  parseScreenFont,
+  stepScreenFont,
+  SCREEN_FONT_KEY,
+  type ScreenFont,
   clearFilters,
   CLOSE_ARM_MS,
   afterClose,
@@ -20,7 +38,6 @@ import {
   groupSummary,
   toggleCollapsed,
   createHostsFor,
-  composeScreen,
   emptyModel,
   filtersActive,
   findRow,
@@ -28,20 +45,19 @@ import {
   reconnectDelay,
   serializePrefs,
   siblingFor,
+  termBytes,
   view,
   watchPlan,
   type Feedback,
   type GroupBy,
   type ListOptions,
-  type LiveScreen,
+  type TermState,
   type SortBy,
   type Row,
   type WatchKey,
 } from "./model.ts";
 
 const PING_INTERVAL_MS = 30_000;
-/** Give the session a moment to redraw before reading its screen after input. */
-const REREAD_DELAY_MS = 600;
 /** How long a success line stays visible. */
 const FEEDBACK_CLEAR_MS = 3000;
 
@@ -52,10 +68,9 @@ let ws: WebSocket | null = null;
 let attempt = 0;
 let pingTimer: ReturnType<typeof setInterval> | undefined;
 let selected: { host: string; address: string } | null = null;
-let lastSelectedStatus = "";
-/** Text of the last `read` (history plus screen) and the live screen lines streamed since. */
-let history = "";
-let live: LiveScreen | null = null;
+/** The emulator showing the selected session, created on first use, and what it has applied. */
+let screen: Screen | null = null;
+let termState: TermState | null = null;
 let watching: WatchKey | null = null;
 let renewTimer: ReturnType<typeof setInterval> | undefined;
 /** List grouping, sort and filters; all but the search text are kept in localStorage. */
@@ -79,14 +94,14 @@ function connect() {
     setConn("open");
     pingTimer = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send("ping"), PING_INTERVAL_MS);
     render();
-    if (selected) void readScreen();
+    syncWatch();
   };
   sock.onmessage = (e) => {
     if (typeof e.data !== "string" || e.data === "pong") return;
     const f = parseFrame(e.data);
     if (!f) return;
-    if (f.type === "screen") {
-      onScreen(f);
+    if (f.type === "term") {
+      onTerm(f);
       return;
     }
     if (f.type === "result") {
@@ -105,7 +120,7 @@ function connect() {
     if (ws !== sock) return;
     ws = null;
     clearInterval(pingTimer);
-    // Leases are tied to this socket's identity; a new socket watches again after its first read.
+    // Leases are tied to this socket's identity; a new socket watches again on open.
     setWatching(null);
     setConn("closed");
     render();
@@ -113,7 +128,7 @@ function connect() {
   };
 }
 
-function cmd(host: string, action: string, extra: { target?: string; text?: string; key?: string } = {}): Promise<ResultFrame> {
+function cmd(host: string, action: string, extra: { target?: string; text?: string; key?: string; mouse?: MouseEvent } = {}): Promise<ResultFrame> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -317,12 +332,6 @@ function renderPanel() {
   for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh")) {
     el.disabled = !online;
   }
-  // Re-read the screen when the selected session's status changes (e.g. a new approval appears).
-  const status = `${r?.status}|${r?.statusMsg ?? ""}`;
-  if (online && status !== lastSelectedStatus) {
-    lastSelectedStatus = status;
-    void readScreen();
-  }
 }
 
 function showError(r: ResultFrame) {
@@ -338,32 +347,97 @@ function showError(r: ResultFrame) {
 
 // ---------- actions ----------
 
-async function readScreen() {
-  if (!selected) return;
-  const { host, address } = selected;
-  const r = await cmd(host, "read", { target: address });
-  if (!selected || selected.host !== host || selected.address !== address) return;
-  showError(r);
-  if (r.ok && typeof r.data === "string") {
-    history = r.data;
-    renderScreen(true);
-    syncWatch();
+/** The screen font choice, kept per browser ("Screen font size control"). */
+let screenFont: ScreenFont = parseScreenFont(readStored(SCREEN_FONT_KEY));
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
 }
 
-function renderScreen(forceBottom = false) {
-  const screen = $("screen");
-  // Keep the reader's place when they scrolled up into the history.
-  const atBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
-  screen.textContent = composeScreen(history, live?.lines ?? null);
-  if (forceBottom || atBottom) screen.scrollTop = screen.scrollHeight;
+function setScreenFont(choice: ScreenFont) {
+  screenFont = choice;
+  try {
+    localStorage.setItem(SCREEN_FONT_KEY, serializeScreenFont(choice));
+  } catch {
+    // private mode or storage full: the choice still applies to this page
+  }
+  const area = $("term-screen");
+  const pin = atBottom(area);
+  screen?.setFont(choice);
+  if (pin) area.scrollTop = area.scrollHeight;
+  renderFontButtons();
+  if (reading) renderReading();
+}
+
+/** Reading view: the screen as wrapping text ("Reading view"); off on every page load. */
+let reading = false;
+let readTimer: ReturnType<typeof setTimeout> | undefined;
+/** Shortest gap between two reading-view redraws while frames stream in. */
+const READ_REDRAW_MS = 250;
+
+function readFontPx(): number {
+  return screenFont === "auto" ? 12 : screenFont;
+}
+
+function setReading(on: boolean) {
+  reading = on;
+  $("read-toggle").setAttribute("aria-pressed", String(on));
+  $("term-screen").hidden = on;
+  $("read-view").hidden = !on;
+  if (on) renderReading();
+  else screen?.fit();
+}
+
+function scheduleReading() {
+  if (!reading || readTimer !== undefined) return;
+  readTimer = setTimeout(() => {
+    readTimer = undefined;
+    renderReading();
+  }, READ_REDRAW_MS);
+}
+
+function renderReading() {
+  const view = $("read-view");
+  view.style.fontSize = `${readFontPx()}px`;
+  const atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+  const frag = document.createDocumentFragment();
+  for (const line of readingLines(screen?.readLines() ?? [])) {
+    const div = document.createElement("div");
+    for (const r of line.runs) {
+      const span = document.createElement("span");
+      span.textContent = r.text; // terminal text is never parsed as HTML
+      if (r.fg) span.style.color = r.fg;
+      if (r.bg) span.style.backgroundColor = r.bg;
+      if (r.bold) span.style.fontWeight = "700";
+      if (r.italic) span.style.fontStyle = "italic";
+      if (r.underline) span.style.textDecoration = "underline";
+      div.append(span);
+    }
+    if (line.runs.length === 0) div.append(document.createElement("br"));
+    frag.append(div);
+  }
+  view.replaceChildren(frag);
+  if (atBottom) view.scrollTop = view.scrollHeight;
+}
+
+function renderFontButtons() {
+  $("font-auto").setAttribute("aria-pressed", String(screenFont === "auto"));
+}
+
+function getScreen(): Screen {
+  screen ??= createScreen($("term-screen"), screenFont);
+  return screen;
 }
 
 // ---------- live screen ----------
 
 function setWatching(key: WatchKey | null) {
   watching = key;
-  live = null;
+  termState = null;
   clearInterval(renewTimer);
   if (key) {
     renewTimer = setInterval(() => {
@@ -394,28 +468,169 @@ function syncWatch() {
   }
 }
 
-function onScreen(f: ScreenFrame) {
+/** Start the selected session's stream over: `unwatch`, then `watch`, so the next frame resets the screen. */
+function restartWatch() {
+  const key = watching;
+  if (!key) return syncWatch();
+  setWatching(null);
+  void cmd(key.host, "unwatch", { target: key.target }).then(() => syncWatch());
+}
+
+// ---------- mouse input on the screen ----------
+
+/** Send mouse commands for the watched session, in order; a refusal shows in the panel's error line. */
+function sendMouse(events: MouseEvent[]) {
+  if (!watching || reading) return;
+  const { host, target } = watching;
+  for (const mouse of events) void cmd(host, "mouse", { target, mouse }).then((r) => !r.ok && showError(r));
+}
+
+/**
+ * Mouse and touch over the screen. While the program reports the mouse, clicks, taps, wheel steps
+ * and vertical swipes become `mouse` commands and xterm.js does not see them; otherwise the wheel
+ * and swipes scroll the local scrollback and nothing is sent.
+ */
+function wireScreenInput() {
+  const el = $("term-screen");
+  // True when mouse input goes to the program (it reports the mouse and the reading view is off).
+  const reporting = () => mouseAllowed(Boolean(screen?.mouseReporting()), reading);
+  const capture = { capture: true, passive: false } as const;
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  let wheelAcc = 0;
+  el.addEventListener(
+    "wheel",
+    (e) => {
+      if (!screen) return;
+      const g = screen.grid();
+      const r = wheelInput({
+        reporting: Boolean(screen.mouseReporting()),
+        reading,
+        acc: wheelAcc,
+        deltaPx: e.deltaMode === 1 ? e.deltaY * g.cellHeight : e.deltaY,
+        cellHeight: g.cellHeight,
+        cell: cellAt(e.clientX, e.clientY, g),
+      });
+      wheelAcc = r.rest;
+      if (r.local) return; // xterm.js scrolls its own scrollback
+      swallow(e);
+      sendMouse(r.events);
+    },
+    capture,
+  );
+
+  // The last press's cell, so a release dragged off the grid still reaches the program.
+  let pressed: { col: number; row: number } | null = null;
+  el.addEventListener(
+    "mousedown",
+    (e) => {
+      if (!screen || !reporting()) return; // selection and focus behave as usual
+      swallow(e);
+      const button = mouseButton(e.button);
+      const cell = cellAt(e.clientX, e.clientY, screen.grid());
+      if (!button || !cell) return;
+      pressed = cell;
+      sendMouse([{ kind: "press", button, ...cell }]);
+    },
+    capture,
+  );
+  // On the window, so a release outside the screen is seen too.
+  window.addEventListener(
+    "mouseup",
+    (e) => {
+      const from = pressed;
+      pressed = null;
+      if (!screen || !reporting() || !from) return;
+      if (el.contains(e.target as Node)) swallow(e);
+      const button = mouseButton(e.button);
+      const cell = releaseCell(cellAt(e.clientX, e.clientY, screen.grid()), from);
+      if (button && cell) sendMouse([{ kind: "release", button, ...cell }]);
+    },
+    capture,
+  );
+  el.addEventListener("contextmenu", (e) => reporting() && e.preventDefault(), capture);
+
+  // Touch: a tap clicks, a vertical swipe scrolls one row per row of movement.
+  let touch: { cell: { col: number; row: number } | null; lastY: number; acc: number; moved: boolean } | null = null;
+  el.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      if (!screen || !t || e.touches.length > 1) {
+        touch = null;
+        return;
+      }
+      touch = { cell: cellAt(t.clientX, t.clientY, screen.grid()), lastY: t.clientY, acc: 0, moved: false };
+    },
+    capture,
+  );
+  el.addEventListener(
+    "touchmove",
+    (e) => {
+      const t = e.touches[0];
+      if (!screen || !touch || !t) return;
+      const g = screen.grid();
+      const dy = touch.lastY - t.clientY;
+      touch.lastY = t.clientY;
+      if (Math.abs(dy) > 0) touch.moved = true;
+      if (reporting()) {
+        const step = scrollSteps(touch.acc, dy, g.cellHeight);
+        touch.acc = step.rest;
+        sendMouse(stepEvents(step.kind, step.count, touch.cell));
+        return;
+      }
+      // The screen area moves first, so the last rows of a tall screen can be reached; the rest scrolls the history.
+      const split = splitSwipe(dy, el.scrollTop, el.scrollHeight - el.clientHeight);
+      el.scrollTop += split.area;
+      const step = scrollSteps(touch.acc, split.scrollback, g.cellHeight);
+      touch.acc = step.rest;
+      if (step.count > 0) screen.scrollLines(step.kind === "wheel-down" ? step.count : -step.count);
+    },
+    capture,
+  );
+  el.addEventListener(
+    "touchend",
+    (e) => {
+      const t = touch;
+      touch = null;
+      if (!t || t.moved || !reporting()) return;
+      e.preventDefault(); // no synthesized mouse events: the tap is sent once, here
+      sendMouse(clickEvents(true, t.cell, "left"));
+    },
+    capture,
+  );
+}
+
+function onTerm(f: TermFrame) {
   if (!watching || f.host !== watching.host || f.target !== watching.target) return;
-  const next = applyScreenFrame(live, f);
-  if (next === "resync") {
-    // A frame was missed: restart the lease so the agent sends a full frame.
-    const key = watching;
-    void cmd(key.host, "unwatch", { target: key.target }).then(() => {
-      if (watching === key) void sendWatch(key);
-    });
-    live = null;
+  const step = applyTermFrame(termState, f);
+  if (step.kind === "resync") {
+    // A frame was missed: start the stream over (frames still in flight are ignored meanwhile).
+    restartWatch();
     return;
   }
-  live = next;
-  renderScreen();
+  const s = getScreen();
+  const area = $("term-screen");
+  // Keep a tall screen's last rows in view: after a reset, and while the owner has not scrolled away.
+  const pin = step.kind === "reset" || atBottom(area);
+  if (step.kind === "reset") s.reset(f.cols, f.rows);
+  else if (step.resize) s.resize(f.cols, f.rows);
+  s.write(termBytes(f.data), () => {
+    if (pin) area.scrollTop = area.scrollHeight;
+    scheduleReading();
+  });
+  termState = step.next;
 }
 
 function select(host: string, address: string) {
   selected = { host, address };
-  lastSelectedStatus = "";
-  history = "";
-  syncWatch(); // stops watching the previous session; the new one starts after its first read
-  $("screen").textContent = "";
+  syncWatch(); // stops watching the previous session and starts watching this one
+  termState = null;
+  screen?.term.reset();
+  $("read-view").replaceChildren(); // no text from the previous session
   showError({ type: "result", id: "", ok: true, data: null });
   feedbackSeq++;
   showFeedback("none");
@@ -443,8 +658,7 @@ async function act(action: "key" | "send" | "interrupt", extra: { key?: string; 
     showFeedback(fb.kind, fb.text);
     if (fb.kind === "ok") feedbackTimer = setTimeout(() => showFeedback("none"), FEEDBACK_CLEAR_MS);
   }
-  setTimeout(() => void readScreen(), REREAD_DELAY_MS);
-  return r.ok;
+  return r.ok; // the live screen shows the result
 }
 
 // ---------- create and close ----------
@@ -609,6 +823,14 @@ function wireListControls() {
 }
 
 function wire() {
+  window.addEventListener("resize", () => screen?.fit());
+  const shown = () => (reading ? readFontPx() : (screen?.fontSize() ?? 12));
+  $("read-toggle").onclick = () => setReading(!reading);
+  $("font-smaller").onclick = () => setScreenFont(stepScreenFont(shown(), "A−"));
+  $("font-larger").onclick = () => setScreenFont(stepScreenFont(shown(), "A+"));
+  $("font-auto").onclick = () => setScreenFont(stepScreenFont(shown(), "自動"));
+  renderFontButtons();
+  wireScreenInput();
   wireListControls();
   wireCreateAndClose();
   $("back").onclick = () => {
@@ -617,10 +839,9 @@ function wire() {
     render();
   };
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && selected) void readScreen(); // re-read, then watch again
-    else syncWatch();
+    syncWatch(); // hidden: unwatch; visible again: watch, which starts over with a reset frame
   });
-  $("refresh").onclick = () => void readScreen();
+  $("refresh").onclick = () => restartWatch();
   for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-key]")) {
     const key = b.dataset.key!;
     if (!(ALLOWED_KEYS as readonly string[]).includes(key)) continue;

@@ -68,7 +68,7 @@ The hub SHALL hold at most one agent socket per host id, and agents of different
 ---
 ### Requirement: Command routing and results
 
-The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket, and SHALL deliver each agent `result` frame and each agent `screen` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `screen` frames. Screen frames SHALL NOT be stored.
+The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket and passing on the frame's `target`, `text`, `key` and `mouse` fields unchanged, and SHALL deliver each agent `result` frame and each agent `term` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `term` frames. Term frames SHALL NOT be stored.
 
 #### Scenario: Command reaches only its host
 
@@ -80,10 +80,49 @@ The hub SHALL forward each browser `cmd` frame only to the agent socket of the f
 - **WHEN** browser A sends a command and the agent replies with a `result` carrying A's origin
 - **THEN** browser A receives the result and browser B does not
 
-#### Scenario: Screen frame reaches only its watcher
+#### Scenario: Mouse field is forwarded
 
-- **WHEN** browsers A and B are connected and the `macbook` agent sends `{ "type": "screen", "origin": <A's id>, "target": "t4x", "seq": 1, "full": ["a"] }`
-- **THEN** browser A receives `{ "type": "screen", "host": "macbook", "target": "t4x", "seq": 1, "full": ["a"] }` and browser B receives nothing
+- **WHEN** a browser sends `{ "type": "cmd", "id": "m1", "host": "macbook", "action": "mouse", "target": "t4x", "mouse": { "kind": "press", "button": "left", "col": 10, "row": 5 } }`
+- **THEN** the `macbook` agent receives the same frame with the same `mouse` object and an added `origin`
+
+#### Scenario: Term frame reaches only its watcher
+
+- **WHEN** browsers A and B are connected and the `macbook` agent sends `{ "type": "term", "origin": <A's id>, "target": "t4x", "seq": 1, "reset": true, "cols": 80, "rows": 24, "data": "G1sxbQ==" }`
+- **THEN** browser A receives `{ "type": "term", "host": "macbook", "target": "t4x", "seq": 1, "reset": true, "cols": 80, "rows": 24, "data": "G1sxbQ==" }` and browser B receives nothing
+
+
+<!-- @trace
+source: term-xterm-stream
+updated: 2026-12-03
+code:
+  - agent/src/attach.ts
+  - worker/public/style.css
+  - agent/src/watch.ts
+  - agent/src/hc.ts
+  - worker/public/index.html
+  - agent/src/allowlist.ts
+  - agent/src/main.ts
+  - agent/src/mouse.ts
+  - worker/src/dashboard/css.d.ts
+  - worker/src/dashboard/screen.ts
+  - worker/src/dashboard/main.ts
+  - agent/src/agent.ts
+  - worker/src/dashboard/model.ts
+  - README.md
+  - shared/protocol.ts
+  - worker/src/hub.ts
+  - worker/package.json
+tests:
+  - agent/test/attach.test.ts
+  - agent/test/connection.test.ts
+  - agent/test/hc.test.ts
+  - agent/test/mouse.test.ts
+  - worker/test/hub.test.ts
+  - agent/test/fixtures/hc-attach-framed.bin
+  - agent/test/watch.test.ts
+  - agent/test/allowlist.test.ts
+  - worker/test/screen.test.ts
+-->
 
 ---
 ### Requirement: Agent offline handling per host

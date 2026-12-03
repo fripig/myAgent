@@ -4,7 +4,9 @@ import { createInterface } from "node:readline";
 import type { ChildProcess } from "node:child_process";
 import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
 import { handleCmd } from "./allowlist.ts";
-import { ScreenWatcher } from "./watch.ts";
+import { TermWatcher } from "./watch.ts";
+import type { Attacher } from "./attach.ts";
+import { HcFailure } from "./hc.ts";
 import { Backoff, BACKOFF_RESET_AFTER_MS } from "./backoff.ts";
 import type { Hc, HcTerminalRecord } from "./hc.ts";
 import { StatusTracker, realClock, type Clock } from "./status.ts";
@@ -45,6 +47,8 @@ export interface EventsProcess {
 export interface AgentDeps {
   config: AgentConfig;
   hc: Hc;
+  /** Opens terminal streams for screen watch (`hc connect`). */
+  attacher: Attacher;
   connect(url: string, headers: Record<string, string>): WsLike;
   startEvents(): EventsProcess;
   clock?: Clock;
@@ -75,7 +79,7 @@ export class Agent {
   private readonly backoff: Backoff;
   private readonly log: (msg: string) => void;
   private readonly deps: AgentDeps;
-  private readonly watcher: ScreenWatcher;
+  private readonly watcher: TermWatcher;
 
   constructor(deps: AgentDeps) {
     this.deps = deps;
@@ -83,7 +87,16 @@ export class Agent {
     this.backoff = deps.backoff ?? new Backoff();
     this.log = deps.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
     this.tracker = new StatusTracker((f) => this.sendFrame(f), () => this.scheduleRefresh(), this.clock);
-    this.watcher = new ScreenWatcher((t) => deps.hc.screen(t), (f) => this.sendFrame(f), this.clock);
+    this.watcher = new TermWatcher({
+      getSize: async (t) => {
+        const r = await deps.hc.get(t);
+        if (typeof r.cols !== "number" || typeof r.rows !== "number") throw new HcFailure(`hc get ${t}: no size`);
+        return { cols: r.cols, rows: r.rows };
+      },
+      attacher: deps.attacher,
+      emit: (f) => this.sendFrame(f),
+      clock: this.clock,
+    });
   }
 
   start(): void {
@@ -221,7 +234,10 @@ export class Agent {
     if (this.stopped) return;
     const ev = this.deps.startEvents();
     this.events = ev;
-    ev.onLine((line) => this.tracker.onEventLine(line));
+    ev.onLine((line) => {
+      this.tracker.onEventLine(line);
+      this.watcher.onEventLine(line);
+    });
     ev.onExit(() => {
       if (this.stopped || this.events !== ev) return;
       this.log(`hc events exited; restarting in ${EVENTS_RESTART_MS} ms`);

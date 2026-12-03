@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Agent, eventsFromChild, type AgentConfig, type WsLike } from "./agent.ts";
 import { createHc, execRunner, spawnEvents } from "./hc.ts";
+import { createAttacher, spawnConnect } from "./attach.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
 
@@ -45,6 +46,7 @@ if (!existsSync(hcPath)) fatal(`herdr-core not found at ${hcPath}`);
 const agent = new Agent({
   config: cfg,
   hc: createHc(execRunner(hcPath)),
+  attacher: createAttacher(() => spawnConnect(hcPath)),
   connect: (url, headers) => new WebSocket(url, { headers } as unknown as string[]) as unknown as WsLike,
   startEvents: () => eventsFromChild(spawnEvents(hcPath)),
 });

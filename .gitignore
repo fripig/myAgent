@@ -5,4 +5,5 @@ node_modules/
 .wrangler/
 .dev.vars
 worker/public/app.js
+worker/public/app.css
 docs/spectra/.vector-search.db*

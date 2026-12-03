@@ -96,13 +96,6 @@ test("events is not callable through the one-shot wrapper", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("screen reads only the visible screen: hc read <t> without --lines", async () => {
-  const { run, calls } = fakeRunner({ stdout: "a\nb\n" });
-  const hc = createHc(run, 1000);
-  assert.equal(await hc.screen("t4x"), "a\nb\n");
-  assert.deepEqual(calls, [["read", "t4x"]]);
-});
-
 // ---------- create (hc run with a fixed argv) ----------
 
 const LOGIN = ["/bin/zsh", "-lc", 'exec claude "$@"', "csr"];

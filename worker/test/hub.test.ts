@@ -63,20 +63,40 @@ describe("Command routing and results", () => {
     closeAll(mm, a, b);
   });
 
-  it("Screen frame reaches only its watcher, with host and without origin, and is not stored", async () => {
+  it("Term frame reaches only its watcher, with host and without origin, and is not stored", async () => {
     const mm = await connectAgent("bbb");
     const a = await connectUi();
     const b = await connectUi();
     a.ws.send(JSON.stringify({ type: "cmd", id: "w1", host: "macmini", action: "watch", target: "t4x" }));
     const cmd = await mm.next((f) => f.type === "cmd");
-    mm.ws.send(JSON.stringify({ type: "screen", origin: cmd.origin, target: "t4x", seq: 1, full: ["a"] }));
-    expect(await a.next((f) => f.type === "screen")).toEqual({ type: "screen", host: "macmini", target: "t4x", seq: 1, full: ["a"] });
+    mm.ws.send(JSON.stringify({ type: "term", origin: cmd.origin, target: "t4x", seq: 1, reset: true, cols: 80, rows: 24, data: "G1sxbQ==" }));
+    expect(await a.next((f) => f.type === "term")).toEqual({
+      type: "term",
+      host: "macmini",
+      target: "t4x",
+      seq: 1,
+      reset: true,
+      cols: 80,
+      rows: 24,
+      data: "G1sxbQ==",
+    });
     await sleep(50);
-    expect(b.frames.some((f) => f.type === "screen")).toBe(false);
+    expect(b.frames.some((f) => f.type === "term")).toBe(false);
     const c = await connectUi();
     await sleep(50);
-    expect(c.frames.some((f) => f.type === "screen")).toBe(false);
+    expect(c.frames.some((f) => f.type === "term")).toBe(false);
     closeAll(mm, a, b, c);
+  });
+
+  it("Mouse field is forwarded", async () => {
+    const mm = await connectAgent("bbb");
+    const ui = await connectUi();
+    const mouse = { kind: "press", button: "left", col: 10, row: 5 };
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "m1", host: "macmini", action: "mouse", target: "t4x", mouse }));
+    const cmd = await mm.next((f) => f.type === "cmd");
+    expect(cmd).toEqual({ type: "cmd", id: "m1", host: "macmini", action: "mouse", target: "t4x", mouse, origin: cmd.origin });
+    expect(typeof cmd.origin).toBe("string");
+    closeAll(mm, ui);
   });
 
   it("only known command fields are forwarded to the agent", async () => {

@@ -6,7 +6,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { LIMITS, type ErrorCode } from "../../shared/protocol.ts";
 
-export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "interrupt", "run", "kill", "rm"] as const;
+export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "interrupt", "run", "kill", "rm", "connect"] as const;
 
 /**
  * The only program `create` starts: a login shell (so the session gets the owner's PATH, which
@@ -96,8 +96,6 @@ export interface Hc {
   ls(): Promise<HcTerminalRecord[]>;
   get(target: string): Promise<HcTerminalRecord>;
   read(target: string): Promise<string>;
-  /** The visible screen only, no history (used by screen watch). */
-  screen(target: string): Promise<string>;
   send(target: string, text: string): Promise<unknown>;
   keys(target: string, key: string): Promise<unknown>;
   interrupt(target: string): Promise<unknown>;
@@ -109,7 +107,7 @@ export interface Hc {
 
 export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs): Hc {
   async function call(sub: HcSubcommand, rest: string[]): Promise<string> {
-    if (!(HC_SUBCOMMANDS as readonly string[]).includes(sub) || sub === "events") {
+    if (!(HC_SUBCOMMANDS as readonly string[]).includes(sub) || sub === "events" || sub === "connect") {
       throw new HcFailure(`subcommand not allowed: ${sub}`);
     }
     const out = await run([sub, ...rest], timeoutMs);
@@ -134,9 +132,6 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
     },
     async read(target) {
       return trimRead(await call("read", ["--lines", String(LIMITS.readHistoryLines), target]));
-    },
-    async screen(target) {
-      return trimRead(await call("read", [target]));
     },
     async send(target, text) {
       // `--` ends option parsing: without it a prompt such as "--force" becomes a flag (verified with hc 0.1.22).

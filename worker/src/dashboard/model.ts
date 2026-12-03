@@ -1,6 +1,6 @@
 // Dashboard state, kept free of the DOM so it can be tested with `node --test`.
 
-import { needsInput, terminalLabel, type Frame, type ResultFrame, type ScreenFrame, type Terminal } from "../../../shared/protocol.ts";
+import { needsInput, terminalLabel, type Frame, type ResultFrame, type MouseEvent, type TermFrame, type Terminal } from "../../../shared/protocol.ts";
 
 export interface HostState {
   online: boolean;
@@ -342,29 +342,6 @@ export function closeFeedback(r: ResultFrame, label: string): Feedback {
 
 // ---------- live screen ----------
 
-export interface LiveScreen {
-  seq: number;
-  lines: string[];
-}
-
-/** Apply a `screen` frame; "resync" when a `changes` frame does not follow the last applied `seq`. */
-export function applyScreenFrame(live: LiveScreen | null, f: ScreenFrame): LiveScreen | "resync" {
-  if (Array.isArray(f.full)) return { seq: f.seq, lines: [...f.full] };
-  if (!live || f.seq !== live.seq + 1) return "resync";
-  const length = typeof f.length === "number" ? f.length : live.lines.length;
-  const lines = Array.from({ length }, (_, i) => live.lines[i] ?? "");
-  for (const [i, text] of f.changes ?? []) if (i >= 0 && i < length) lines[i] = text;
-  return { seq: f.seq, lines };
-}
-
-/** History from the last `read` above, the live screen replacing its last lines. */
-export function composeScreen(history: string, live: readonly string[] | null): string {
-  if (!live) return history;
-  const lines = history.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return [...lines.slice(0, Math.max(0, lines.length - live.length)), ...live].join("\n");
-}
-
 export interface WatchKey {
   host: string;
   target: string;
@@ -382,4 +359,245 @@ export function watchPlan(
   if (watching) plan.unwatch = watching;
   if (want) plan.watch = want;
   return plan;
+}
+
+// ---------- term frames ----------
+
+/** What the page has applied to its emulator: the last `seq` and the size it is set to. */
+export interface TermState {
+  seq: number;
+  cols: number;
+  rows: number;
+}
+
+export type TermStep = { kind: "reset" | "write"; next: TermState; resize: boolean } | { kind: "resync" };
+
+/**
+ * How to apply a `term` frame: "reset" clears the emulator first (accepted whatever came before),
+ * "write" only when the frame follows the last applied `seq`, otherwise "resync" (re-watch).
+ * `resize` says whether the emulator must change size before the data is written.
+ */
+export function applyTermFrame(state: TermState | null, f: TermFrame): TermStep {
+  const next = { seq: f.seq, cols: f.cols, rows: f.rows };
+  if (f.reset) return { kind: "reset", next, resize: true };
+  if (!state || f.seq !== state.seq + 1) return { kind: "resync" };
+  return { kind: "write", next, resize: f.cols !== state.cols || f.rows !== state.rows };
+}
+
+/** A frame's base64 `data` as the raw bytes the emulator expects. */
+export function termBytes(data: string): Uint8Array {
+  const bin = atob(data);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Monospace advance per column, in em. */
+const CHAR_EM = 0.6;
+export const SCREEN_FONT_PX = 12;
+export const SCREEN_MIN_FONT_PX = 6;
+
+/** Font size that fits `cols` columns into `widthPx`, between the minimum and the preferred size. */
+export function fitFontSize(widthPx: number, cols: number): number {
+  const fit = widthPx / (cols * CHAR_EM);
+  return Math.max(SCREEN_MIN_FONT_PX, Math.min(SCREEN_FONT_PX, fit));
+}
+
+// ---------- mouse input on the screen ----------
+
+/** Where the emulator's cells are on the page, and how many there are. */
+export interface ScreenGrid {
+  left: number;
+  top: number;
+  cellWidth: number;
+  cellHeight: number;
+  cols: number;
+  rows: number;
+}
+
+/** The 1-based cell under page point (x, y), or null outside the grid. */
+export function cellAt(x: number, y: number, g: ScreenGrid): { col: number; row: number } | null {
+  const col = Math.floor((x - g.left) / g.cellWidth) + 1;
+  const row = Math.floor((y - g.top) / g.cellHeight) + 1;
+  if (!(col >= 1 && col <= g.cols && row >= 1 && row <= g.rows)) return null;
+  return { col, row };
+}
+
+/** A DOM `MouseEvent.button` as a mouse command button. */
+export function mouseButton(button: number): MouseEvent["button"] | null {
+  return button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : null;
+}
+
+/** Press then release at `cell` (a click or a tap), or nothing when reporting is off or off the grid. */
+export function clickEvents(reporting: boolean, cell: { col: number; row: number } | null, button: MouseEvent["button"]): MouseEvent[] {
+  if (!reporting || !cell) return [];
+  return [
+    { kind: "press", button, col: cell.col, row: cell.row },
+    { kind: "release", button, col: cell.col, row: cell.row },
+  ];
+}
+
+/**
+ * Whole scroll steps in `acc + delta` pixels, one per `stepPx` (a row), keeping the remainder.
+ * Positive is towards newer output: a wheel turned down, or a finger moving up.
+ */
+export function scrollSteps(acc: number, delta: number, stepPx: number): { kind: "wheel-up" | "wheel-down"; count: number; rest: number } {
+  const total = acc + delta;
+  const count = Math.floor(Math.abs(total) / stepPx);
+  const sign = total < 0 ? -1 : 1;
+  return { kind: sign < 0 ? "wheel-up" : "wheel-down", count, rest: total - sign * count * stepPx };
+}
+
+// ---------- screen font size ----------
+
+/** localStorage key for the screen font choice: `"auto"` or a whole number of px. */
+export const SCREEN_FONT_KEY = "csr.screenFont";
+export const SCREEN_FIXED_MIN_PX = 6;
+export const SCREEN_FIXED_MAX_PX = 24;
+
+/** Automatic (fit the panel width) or a fixed size in px. */
+export type ScreenFont = "auto" | number;
+
+/** The stored choice; anything missing or invalid is automatic. */
+export function parseScreenFont(text: string | null): ScreenFont {
+  if (text === null) return "auto";
+  let v: unknown = text;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    // a bare word such as auto
+  }
+  if (typeof v === "number" && Number.isInteger(v) && v >= SCREEN_FIXED_MIN_PX && v <= SCREEN_FIXED_MAX_PX) return v;
+  return "auto";
+}
+
+/** The choice after pressing a font button, given the size shown now. */
+export function stepScreenFont(shown: number, button: "A−" | "A+" | "自動"): ScreenFont {
+  if (button === "自動") return "auto";
+  const next = Math.round(shown) + (button === "A+" ? 1 : -1);
+  return Math.max(SCREEN_FIXED_MIN_PX, Math.min(SCREEN_FIXED_MAX_PX, next));
+}
+
+// ---------- reading view ----------
+
+/** A stretch of text with one style; unset fields mean the default. */
+export interface ReadRun {
+  text: string;
+  fg?: string;
+  bg?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+
+/** One emulator line; `wrapped` marks a continuation of the line before it. */
+export interface ReadLine {
+  wrapped: boolean;
+  runs: ReadRun[];
+}
+
+const STYLE_KEYS = ["fg", "bg", "bold", "italic", "underline"] as const;
+const sameStyle = (a: ReadRun, b: ReadRun) => STYLE_KEYS.every((k) => a[k] === b[k]);
+
+/**
+ * Emulator lines as reading-view lines: continuations joined to the line before, trailing spaces
+ * trimmed, empty end lines dropped, and neighbouring runs of the same style merged.
+ */
+export function readingLines(lines: readonly ReadLine[]): ReadLine[] {
+  const out: ReadLine[] = [];
+  for (const line of lines) {
+    const prev = out.at(-1);
+    if (line.wrapped && prev) prev.runs.push(...line.runs.map((r) => ({ ...r })));
+    else out.push({ wrapped: false, runs: line.runs.map((r) => ({ ...r })) });
+  }
+  for (const line of out) {
+    // Trim trailing spaces, dropping runs that become empty.
+    while (line.runs.length > 0) {
+      const last = line.runs.at(-1)!;
+      last.text = last.text.replace(/ +$/, "");
+      if (last.text !== "") break;
+      line.runs.pop();
+    }
+    const merged: ReadRun[] = [];
+    for (const r of line.runs) {
+      if (r.text === "") continue;
+      const m = merged.at(-1);
+      if (m && sameStyle(m, r)) m.text += r.text;
+      else merged.push(r);
+    }
+    line.runs = merged;
+  }
+  while (out.length > 0 && out.at(-1)!.runs.length === 0) out.pop();
+  return out;
+}
+
+/** The 16 basic colours (xterm defaults). */
+const BASIC = ["#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5", "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff"];
+const CUBE = [0, 95, 135, 175, 215, 255];
+const hex2 = (n: number) => n.toString(16).padStart(2, "0");
+
+/** An xterm 256-colour palette index as `#rrggbb`. */
+export function paletteColor(index: number): string {
+  if (index < 16) return BASIC[Math.max(0, index)]!;
+  if (index < 232) {
+    const i = index - 16;
+    return `#${hex2(CUBE[Math.floor(i / 36)]!)}${hex2(CUBE[Math.floor(i / 6) % 6]!)}${hex2(CUBE[i % 6]!)}`;
+  }
+  const g = 8 + (index - 232) * 10;
+  return `#${hex2(g)}${hex2(g)}${hex2(g)}`;
+}
+
+// ---------- tall screen ----------
+
+/** How close to the bottom (px) still counts as "at the bottom". */
+const BOTTOM_SLACK_PX = 40;
+
+/** The scroll area shows its last pixels (or everything fits). */
+export function atBottom(el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK_PX;
+}
+
+/**
+ * Split a vertical swipe (px, positive towards newer output) between the screen area, which moves
+ * first within [0, maxScrollTop], and the emulator's scrollback, which gets the remainder.
+ */
+export function splitSwipe(delta: number, scrollTop: number, maxScrollTop: number): { area: number; scrollback: number } {
+  const target = Math.max(0, Math.min(maxScrollTop, scrollTop + delta));
+  const area = target - scrollTop;
+  return { area: area || 0, scrollback: delta - area || 0 };
+}
+// ---------- mouse decisions ----------
+
+type Cell = { col: number; row: number };
+
+/** Mouse commands go out only while the program reports the mouse and the reading view is off. */
+export function mouseAllowed(reporting: boolean, reading: boolean): boolean {
+  return reporting && !reading;
+}
+
+/** `count` wheel steps of `kind` at `cell` (nothing off the grid). */
+export function stepEvents(kind: "wheel-up" | "wheel-down", count: number, cell: Cell | null): MouseEvent[] {
+  if (!cell) return [];
+  return Array.from({ length: count }, () => ({ kind, button: "left" as const, col: cell.col, row: cell.row }));
+}
+
+/**
+ * One wheel event: mouse commands while the program reports the mouse, otherwise a local scroll of
+ * the scrollback (`local`), and nothing at all in the reading view.
+ */
+export function wheelInput(i: { reporting: boolean; reading: boolean; acc: number; deltaPx: number; cellHeight: number; cell: Cell | null }): { events: MouseEvent[]; local: boolean; rest: number } {
+  if (i.reading) return { events: [], local: false, rest: 0 };
+  if (!i.reporting) return { events: [], local: true, rest: 0 };
+  const step = scrollSteps(i.acc, i.deltaPx, i.cellHeight);
+  return { events: stepEvents(step.kind, step.count, i.cell), local: false, rest: step.rest };
+}
+
+/** Where a release goes: the cell under the pointer, or the last press's cell when off the grid. */
+export function releaseCell(cell: Cell | null, pressed: Cell | null): Cell | null {
+  return cell ?? pressed;
+}
+
+/** The stored form of a font choice (read back by `parseScreenFont`). */
+export function serializeScreenFont(choice: ScreenFont): string {
+  return JSON.stringify(choice);
 }

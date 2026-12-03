@@ -5,6 +5,7 @@ import { Backoff } from "../src/backoff.ts";
 import { StatusTracker, type Clock } from "../src/status.ts";
 import { Agent, type EventsProcess, type WsLike } from "../src/agent.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
+import type { Attacher, AttachHandlers } from "../src/attach.ts";
 import type { StatusFrame } from "../../shared/protocol.ts";
 
 class FakeClock implements Clock {
@@ -62,6 +63,7 @@ function failingWs(): WsLike {
 
 const quietEvents = (): EventsProcess => ({ onLine() {}, onExit() {}, kill() {} });
 const emptyHc = { ls: async () => [] } as unknown as Hc;
+const noAttacher: Attacher = { attach: async () => Promise.reject(new Error("no attach in this test")) };
 
 test("Outbound connection with reconnect: three failed attempts wait about 1 s, 2 s, 4 s", async () => {
   const clock = new FakeClock();
@@ -73,6 +75,7 @@ test("Outbound connection with reconnect: three failed attempts wait about 1 s, 
       headersSeen.push(headers);
       return failingWs();
     },
+    attacher: noAttacher,
     startEvents: quietEvents,
     clock,
     backoff: new Backoff(() => 0.5),
@@ -165,6 +168,7 @@ test("Throttled status streaming of local terminals: hc events is restarted 2 s 
     config: { hubUrl: "ws://127.0.0.1:1/agent", token: "t".repeat(32) },
     hc: { ls: async () => (lsCalls++, []) } as unknown as Hc,
     connect: () => failingWs(),
+    attacher: noAttacher,
     startEvents: () => {
       starts++;
       return { onLine() {}, onExit: (cb) => (exit = cb), kill() {} };
@@ -200,21 +204,25 @@ function openWs() {
   return { ws, sent };
 }
 
-test("Screen watch through the hub socket: frames go out, and leases end when the socket closes", async () => {
+test("Screen watch through the hub socket: term frames go out, and streams close when the socket closes", async () => {
   const clock = new FakeClock();
   const sockets: ReturnType<typeof openWs>[] = [];
-  let reads = 0;
+  const streams: { handlers: AttachHandlers; closed: boolean; opts: unknown }[] = [];
+  const attacher: Attacher = {
+    async attach(_t, opts, handlers) {
+      const s = { handlers, closed: false, opts };
+      streams.push(s);
+      return { write() {}, close: () => void (s.closed = true) };
+    },
+  };
   const hc = {
     ls: async () => lsFixture,
-    get: async (t: string) => ({ address: t }),
-    screen: async () => {
-      reads++;
-      return "a\nb\n";
-    },
+    get: async (t: string) => ({ address: t, cols: 154, rows: 41 }),
   } as unknown as Hc;
   const agent = new Agent({
     config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
     hc,
+    attacher,
     connect: () => {
       const s = openWs();
       sockets.push(s);
@@ -231,18 +239,55 @@ test("Screen watch through the hub socket: frames go out, and leases end when th
   ws.onopen?.({});
   await new Promise((r) => setImmediate(r));
   ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "w1", host: "macbook", origin: "u1", action: "watch", target: "t4x" }) });
-  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.ok(sent.some((f) => f.type === "result" && f.id === "w1" && f.ok === true));
-  clock.advance(500);
-  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
-  assert.deepEqual(sent.filter((f) => f.type === "screen"), [{ type: "screen", origin: "u1", target: "t4x", seq: 1, full: ["a", "b"] }]);
+  assert.deepEqual(streams[0]!.opts, { cols: 154, rows: 41, history: 160 });
+  streams[0]!.handlers.onData(Buffer.from("hi"));
+  clock.advance(50);
+  assert.deepEqual(
+    sent.filter((f) => f.type === "term"),
+    [{ type: "term", origin: "u1", target: "t4x", seq: 1, reset: true, cols: 154, rows: 41, data: Buffer.from("hi").toString("base64") }],
+  );
 
   ws.readyState = 3;
   ws.onclose?.({});
-  const readsAtClose = reads;
-  clock.advance(2000);
-  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
-  assert.equal(reads, readsAtClose, "no screen reads after the hub socket closed");
+  assert.equal(streams[0]!.closed, true, "the stream closes with the hub socket");
+  agent.stop();
+});
+
+test("size events from hc events reach the screen watch", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let emitLine: (line: string) => void = () => {};
+  const events: EventsProcess = { onLine: (cb) => void (emitLine = cb), onExit() {}, kill() {} };
+  const attacher: Attacher = { attach: async () => ({ write() {}, close() {} }) };
+  const hc = { ls: async () => lsFixture, get: async (t: string) => ({ address: t, cols: 154, rows: 41 }) } as unknown as Hc;
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    attacher,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: () => events,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "w1", host: "macbook", origin: "u1", action: "watch", target: "t4x" }) });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  emitLine(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "size", terminal: "t4x", data: { cols: 120, rows: 40 } } }));
+  clock.advance(50);
+  assert.deepEqual(
+    sent.filter((f) => f.type === "term").map((f) => [f.cols, f.rows]),
+    [[120, 40]],
+  );
   agent.stop();
 });
 
@@ -266,6 +311,7 @@ test("Session closed: a fresh snapshot follows the result, without the closed te
       sockets.push(s);
       return s.ws;
     },
+    attacher: noAttacher,
     startEvents: quietEvents,
     clock,
     backoff: new Backoff(() => 0.5),
@@ -308,6 +354,7 @@ test("Session created: a fresh snapshot follows the result, listing the new term
       sockets.push(s);
       return s.ws;
     },
+    attacher: noAttacher,
     startEvents: quietEvents,
     clock,
     backoff: new Backoff(() => 0.5),

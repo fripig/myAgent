@@ -26,10 +26,6 @@ function fakeHc(overrides: Partial<Hc> = {}) {
       calls.push(`read ${t}`);
       return "screen";
     },
-    screen: async (t) => {
-      calls.push(`screen ${t}`);
-      return "screen";
-    },
     send: async (t, text) => {
       calls.push(`send ${t} ${text}`);
       return {};
@@ -313,4 +309,90 @@ test("create checks the target before the name: shell t2 with a bad name is targ
   const r = await handleCmd(cmd({ action: "create", target: "t2", text: "a".repeat(65) }), hc);
   assert.equal(r && !r.ok && r.error, "target_not_allowed");
   assert.deepEqual(calls, ["ls"]);
+});
+
+// ---- mouse ----
+
+import { TermWatcher } from "../src/watch.ts";
+import type { Attacher, AttachHandlers } from "../src/attach.ts";
+
+async function watchedT4x(size = { cols: 154, rows: 41 }, origin = "u1") {
+  const written: Buffer[] = [];
+  let handlers!: AttachHandlers;
+  const attacher: Attacher = {
+    async attach(_t, _o, h) {
+      handlers = h;
+      return { write: (b) => void written.push(b), close() {} };
+    },
+  };
+  const w = new TermWatcher({ getSize: async () => size, attacher, emit() {} });
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd({ type: "cmd", id: "w", host: "macbook", origin, action: "watch", target: "t4x" }, hc, w);
+  assert.equal(r?.ok, true);
+  const out = (s: string) => handlers.onData(Buffer.from(s, "latin1"));
+  const mouse = (m: unknown, from = origin) =>
+    handleCmd({ type: "cmd", id: "m", host: "macbook", origin: from, action: "mouse", target: "t4x", mouse: m } as CmdFrame, hc, w);
+  return { w, hc, calls, written, out, mouse };
+}
+
+const refused = { type: "result", id: "m", origin: "u1", ok: false, error: "mouse_not_allowed" };
+
+test("Mouse input: SGR click", async () => {
+  const t = await watchedT4x();
+  t.out("\x1b[?1000h\x1b[?1006h");
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 10, row: 5 }), { type: "result", id: "m", origin: "u1", ok: true, data: {} });
+  assert.deepEqual(
+    t.written.map((b) => b.toString("latin1")),
+    ["\x1b[<0;10;5M"],
+  );
+});
+
+test("Mouse input: Mouse reporting off", async () => {
+  const t = await watchedT4x();
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 1, row: 1 }), refused);
+  t.out("\x1b[?1000h");
+  t.out("\x1b[?1000l");
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 1, row: 1 }), refused);
+  assert.equal(t.written.length, 0);
+});
+
+test("Mouse input: No lease", async () => {
+  const t = await watchedT4x();
+  t.out("\x1b[?1000h\x1b[?1006h");
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 1, row: 1 }, "u2"), { ...refused, origin: "u2" });
+  assert.equal(t.written.length, 0);
+});
+
+test("Mouse input: Position outside the screen", async () => {
+  const t = await watchedT4x();
+  t.out("\x1b[?1000h\x1b[?1006h");
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 155, row: 1 }), refused);
+  assert.equal(t.written.length, 0);
+});
+
+test("Mouse input: Legacy encoding beyond its range", async () => {
+  const t = await watchedT4x({ cols: 240, rows: 50 });
+  t.out("\x1b[?1000h");
+  assert.deepEqual(await t.mouse({ kind: "press", button: "left", col: 230, row: 1 }), refused);
+  assert.equal(t.written.length, 0);
+});
+
+test("Mouse input: a missing or malformed mouse object is refused", async () => {
+  const t = await watchedT4x();
+  t.out("\x1b[?1000h\x1b[?1006h");
+  for (const m of [undefined, null, "click", { kind: "press" }, { kind: "press", button: "left", col: "1", row: 1 }]) {
+    assert.deepEqual(await t.mouse(m), refused, JSON.stringify(m));
+  }
+  assert.equal(t.written.length, 0);
+});
+
+test("Mouse input: needs a watcher, and runs no hc command", async () => {
+  const { hc } = fakeHc();
+  const cmd = { type: "cmd", id: "m", host: "macbook", origin: "u1", action: "mouse", target: "t4x", mouse: { kind: "press", button: "left", col: 1, row: 1 } } as CmdFrame;
+  assert.deepEqual(await handleCmd(cmd, hc), { ...refused, error: "action_not_allowed" });
+  const t = await watchedT4x();
+  t.out("\x1b[?1000h\x1b[?1006h");
+  const before = t.calls.length;
+  await t.mouse({ kind: "press", button: "left", col: 1, row: 1 });
+  assert.equal(t.calls.length, before);
 });

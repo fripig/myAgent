@@ -1,124 +1,190 @@
-// Screen watch: while a browser holds a lease on a terminal, read its visible screen every
-// LIMITS.screenPollMs and send only the lines that changed (design: "Agent-side screen diff with
-// watch leases"). Leases expire unless renewed, so a closed tab needs no cleanup message.
+// Screen watch: while a browser holds a lease on a terminal, stream that terminal's raw output to it
+// (design: "One attach stream per watch lease", "term frame with base64 data, batched every 50 ms").
+// Each lease attaches through `hc connect` at the terminal's own size, so watching never resizes the
+// terminal on the computer. Leases expire unless renewed, so a closed tab needs no cleanup message.
 
-import { LIMITS, type ScreenFrame } from "../../shared/protocol.ts";
+import { LIMITS, type MouseEvent, type TermFrame } from "../../shared/protocol.ts";
+import type { AttachStream, Attacher } from "./attach.ts";
+import { encodeMouse, MouseModeTracker } from "./mouse.ts";
 import { realClock, type Clock } from "./status.ts";
+
+export interface TermWatcherDeps {
+  /** The terminal's current size (`hc get`). */
+  getSize(target: string): Promise<{ cols: number; rows: number }>;
+  attacher: Attacher;
+  emit(frame: TermFrame): void;
+  clock?: Clock;
+}
 
 interface Lease {
   origin: string;
   target: string;
-  expiresAt: number;
+  /** Null while the attach is still opening. */
+  stream: AttachStream | null;
+  ended: boolean;
   seq: number;
-  /** Lines of the last frame sent; null until the first (full) frame. */
-  sent: string[] | null;
+  cols: number;
+  rows: number;
+  pending: Buffer[];
+  sizeChanged: boolean;
+  flushTimer: unknown;
+  expiryTimer: unknown;
+  modes: MouseModeTracker;
 }
 
-/** Split screen text into lines, dropping the empty line after a final newline. */
-export function toLines(text: string): string[] {
-  const lines = text.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
-}
+const key = (origin: string, target: string) => `${origin}\n${target}`;
 
-/** `[index, text]` for every index of `next` whose text differs from `prev`. */
-export function changedLines(prev: readonly string[], next: readonly string[]): [number, string][] {
-  const out: [number, string][] = [];
-  next.forEach((line, i) => {
-    if (prev[i] !== line) out.push([i, line]);
-  });
-  return out;
-}
-
-export class ScreenWatcher {
+export class TermWatcher {
   private readonly leases = new Map<string, Lease>();
-  private timer: unknown = null;
-  private polling = false;
-
-  private readonly readScreen: (target: string) => Promise<string>;
-  private readonly emit: (frame: ScreenFrame) => void;
+  private readonly deps: TermWatcherDeps;
   private readonly clock: Clock;
 
-  constructor(readScreen: (target: string) => Promise<string>, emit: (frame: ScreenFrame) => void, clock: Clock = realClock) {
-    this.readScreen = readScreen;
-    this.emit = emit;
-    this.clock = clock;
+  constructor(deps: TermWatcherDeps) {
+    this.deps = deps;
+    this.clock = deps.clock ?? realClock;
   }
 
-  /** Start or renew a lease. A renewal keeps the lease's `seq`; a new lease starts with a full frame. */
-  watch(origin: string, target: string): "ok" | "watch_limit" {
-    const key = `${origin}\n${target}`;
-    const existing = this.leases.get(key);
-    const expiresAt = this.clock.now() + LIMITS.watchLeaseMs;
+  /**
+   * Start or renew a lease. A renewal keeps the stream and its `seq`; a new lease attaches and its
+   * first frame carries `reset`. Rejects (with the attach's or size read's error) when it cannot start.
+   */
+  async watch(origin: string, target: string): Promise<"ok" | "watch_limit"> {
+    const existing = this.leases.get(key(origin, target));
     if (existing) {
-      existing.expiresAt = expiresAt;
-    } else {
-      if (this.leases.size >= LIMITS.maxWatches) return "watch_limit";
-      this.leases.set(key, { origin, target, expiresAt, seq: 0, sent: null });
+      this.renew(existing);
+      return "ok";
     }
-    this.schedule();
-    return "ok";
+    if (this.leases.size >= LIMITS.maxWatches) return "watch_limit";
+
+    const lease: Lease = {
+      origin,
+      target,
+      stream: null,
+      ended: false,
+      seq: 0,
+      cols: 0,
+      rows: 0,
+      pending: [],
+      sizeChanged: false,
+      flushTimer: null,
+      expiryTimer: null,
+      modes: new MouseModeTracker(),
+    };
+    this.leases.set(key(origin, target), lease);
+    this.renew(lease);
+    try {
+      const size = await this.deps.getSize(target);
+      if (lease.ended) return "ok";
+      lease.cols = size.cols;
+      lease.rows = size.rows;
+      const stream = await this.deps.attacher.attach(
+        target,
+        { cols: size.cols, rows: size.rows, history: LIMITS.readHistoryLines },
+        {
+          onData: (bytes) => this.onData(lease, bytes),
+          onClose: () => this.end(lease),
+        },
+      );
+      if (lease.ended) stream.close();
+      else lease.stream = stream;
+      return "ok";
+    } catch (err) {
+      this.end(lease);
+      throw err;
+    }
   }
 
   unwatch(origin: string, target: string): void {
-    this.leases.delete(`${origin}\n${target}`);
-    if (this.leases.size === 0) this.stop();
+    const lease = this.leases.get(key(origin, target));
+    if (lease) this.end(lease);
   }
 
-  /** Drop every lease and stop polling (agent shutdown or hub disconnect). */
+  /** Drop every lease and close every stream (agent shutdown or hub disconnect). */
   stop(): void {
-    this.leases.clear();
-    if (this.timer !== null) this.clock.clearTimeout(this.timer);
-    this.timer = null;
+    for (const lease of [...this.leases.values()]) this.end(lease);
   }
 
-  private schedule(): void {
-    if (this.timer !== null || this.polling || this.leases.size === 0) return;
-    this.timer = this.clock.setTimeout(() => {
-      this.timer = null;
-      void this.poll();
-    }, LIMITS.screenPollMs);
-  }
-
-  private async poll(): Promise<void> {
-    this.polling = true;
+  /** Feed one line of `hc events --json`; `size` events update the leases on that terminal. */
+  onEventLine(line: string): void {
+    let msg: { params?: { type?: unknown; terminal?: unknown; data?: { cols?: unknown; rows?: unknown } } };
     try {
-      const now = this.clock.now();
-      for (const [key, lease] of this.leases) if (lease.expiresAt <= now) this.leases.delete(key);
-
-      // One read per target, however many browsers watch it.
-      const targets = new Set([...this.leases.values()].map((l) => l.target));
-      const screens = new Map<string, string[] | null>();
-      await Promise.all(
-        [...targets].map(async (t) => {
-          try {
-            screens.set(t, toLines(await this.readScreen(t)));
-          } catch {
-            screens.set(t, null);
-          }
-        }),
-      );
-
-      for (const [key, lease] of this.leases) {
-        const lines = screens.get(lease.target);
-        if (lines === undefined) continue; // leased during this poll; read next time
-        if (lines === null) {
-          this.leases.delete(key); // the terminal is gone or hc failed: end the lease
-          continue;
-        }
-        if (lease.sent === null) {
-          lease.sent = lines;
-          this.emit({ type: "screen", origin: lease.origin, target: lease.target, seq: ++lease.seq, full: lines });
-          continue;
-        }
-        const changes = changedLines(lease.sent, lines);
-        if (changes.length === 0 && lines.length === lease.sent.length) continue;
-        lease.sent = lines;
-        this.emit({ type: "screen", origin: lease.origin, target: lease.target, seq: ++lease.seq, changes, length: lines.length });
-      }
-    } finally {
-      this.polling = false;
-      this.schedule();
+      msg = JSON.parse(line);
+    } catch {
+      return;
     }
+    const p = msg?.params;
+    if (p?.type !== "size" || typeof p.terminal !== "string") return;
+    const cols = p.data?.cols;
+    const rows = p.data?.rows;
+    if (typeof cols !== "number" || typeof rows !== "number") return;
+    for (const lease of this.leases.values()) {
+      if (lease.target !== p.terminal || lease.ended) continue;
+      if (lease.cols === cols && lease.rows === rows) continue;
+      lease.cols = cols;
+      lease.rows = rows;
+      lease.sizeChanged = true;
+      this.scheduleFlush(lease);
+    }
+  }
+
+  /**
+   * Write a mouse event to the caller's own lease stream, encoded for the modes the program set
+   * (design: "Agent-built mouse sequences from structured events"). Anything else is refused.
+   */
+  mouse(origin: string, target: string, ev: MouseEvent): "ok" | "mouse_not_allowed" {
+    const lease = this.leases.get(key(origin, target));
+    if (!lease || lease.ended || !lease.stream) return "mouse_not_allowed";
+    if (!ev || typeof ev !== "object") return "mouse_not_allowed";
+    const bytes = encodeMouse(ev, lease.modes.modes, { cols: lease.cols, rows: lease.rows });
+    if (!bytes) return "mouse_not_allowed";
+    lease.stream.write(bytes);
+    return "ok";
+  }
+
+  private renew(lease: Lease): void {
+    if (lease.expiryTimer !== null) this.clock.clearTimeout(lease.expiryTimer);
+    lease.expiryTimer = this.clock.setTimeout(() => this.end(lease), LIMITS.watchLeaseMs);
+  }
+
+  private onData(lease: Lease, bytes: Buffer): void {
+    if (lease.ended) return;
+    lease.modes.feed(bytes);
+    lease.pending.push(bytes);
+    this.scheduleFlush(lease);
+  }
+
+  private scheduleFlush(lease: Lease): void {
+    if (lease.flushTimer !== null) return;
+    lease.flushTimer = this.clock.setTimeout(() => {
+      lease.flushTimer = null;
+      this.flush(lease);
+    }, LIMITS.termFlushMs);
+  }
+
+  private flush(lease: Lease): void {
+    if (lease.ended) return;
+    const out = Buffer.concat(lease.pending);
+    lease.pending = [];
+    if (out.length === 0 && !lease.sizeChanged) return;
+    lease.sizeChanged = false;
+    const parts: Buffer[] = [];
+    for (let at = 0; at < out.length; at += LIMITS.termMaxBytes) parts.push(out.subarray(at, at + LIMITS.termMaxBytes));
+    if (parts.length === 0) parts.push(out);
+    for (const part of parts) {
+      const frame: TermFrame = { type: "term", origin: lease.origin, target: lease.target, seq: ++lease.seq, cols: lease.cols, rows: lease.rows, data: part.toString("base64") };
+      if (frame.seq === 1) frame.reset = true;
+      this.deps.emit(frame);
+    }
+  }
+
+  private end(lease: Lease): void {
+    if (lease.ended) return;
+    lease.ended = true;
+    if (lease.flushTimer !== null) this.clock.clearTimeout(lease.flushTimer);
+    if (lease.expiryTimer !== null) this.clock.clearTimeout(lease.expiryTimer);
+    lease.pending = [];
+    lease.stream?.close();
+    lease.stream = null;
+    if (this.leases.get(key(lease.origin, lease.target)) === lease) this.leases.delete(key(lease.origin, lease.target));
   }
 }

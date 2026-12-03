@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:ui": "esbuild src/dashboard/main.ts --bundle --format=esm --target=es2022 --outfile=public/app.js",
+    "build:ui": "esbuild src/dashboard/main.ts --bundle --format=esm --target=es2022 --minify --outfile=public/app.js",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "npm run build:ui && wrangler deploy",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.dashboard.json && tsc --noEmit -p ../agent",
@@ -13,6 +13,7 @@
     "@cloudflare/vitest-plugin": "^1.10.2",
     "@cloudflare/workers-types": "^5.20261201.1",
     "@types/node": "^26.6.11",
+    "@xterm/xterm": "^6.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
