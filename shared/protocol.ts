@@ -9,7 +9,7 @@ export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "un
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
-export const ALLOWED_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "enter", "esc", "up", "down", "tab"] as const;
+export const ALLOWED_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "enter", "esc", "up", "down", "tab", "end"] as const;
 export type AllowedKey = (typeof ALLOWED_KEYS)[number];
 
 export const LIMITS = {

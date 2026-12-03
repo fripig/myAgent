@@ -25,7 +25,7 @@
 - **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受六種動作：
   - `list`、`read`、`send`、`key`、`interrupt`；
   - 只能對 `claude-code` 而且還活著的終端機操作；
-  - 按鍵限定 1–9、enter、esc、up、down、tab。
+  - 按鍵限定 1–9、enter、esc、up、down、tab、end；網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
 - **沒有一般 shell**。
 
 ### 風險

@@ -90,7 +90,7 @@ export function reconnectDelay(attempt: number): number {
 /** Shown while an input action waits for its result. */
 export const PENDING_FEEDBACK = "送出中…";
 
-const KEY_LABELS: Record<string, string> = { up: "↑", down: "↓", tab: "Tab", enter: "Enter", esc: "Esc" };
+const KEY_LABELS: Record<string, string> = { up: "↑", down: "↓", tab: "Tab", enter: "Enter", esc: "Esc", end: "End" };
 
 export interface Feedback {
   kind: "ok" | "error";

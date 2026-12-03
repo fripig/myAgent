@@ -107,12 +107,19 @@ test("Key and text limits: ctrl+c is refused", async () => {
 });
 
 test("Key and text limits: every allowlisted key is accepted", async () => {
-  for (const key of ["1", "9", "enter", "esc", "up", "down", "tab"]) {
+  for (const key of ["1", "9", "enter", "esc", "up", "down", "tab", "end"]) {
     const { hc, calls } = fakeHc();
     const r = await handleCmd(cmd({ action: "key", target: "t4x", key }), hc);
     assert.equal(r?.ok, true, key);
     assert.deepEqual(calls, ["ls", `keys t4x ${key}`]);
   }
+});
+
+test("Key and text limits: End key accepted", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "key", target: "t4x", key: "end" }), hc);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(calls, ["ls", "keys t4x end"]);
 });
 
 test("Key and text limits: an escape sequence (U+001B) in a prompt is refused", async () => {

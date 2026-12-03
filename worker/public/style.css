@@ -97,15 +97,12 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
 .feedback[data-kind="error"] { color: var(--danger); font-family: var(--mono); }
 
 .keys { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
-.keys button, .more summary {
+.keys button {
   min-width: 44px; height: 40px; padding: 0 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .keys .muted { color: var(--muted); font-weight: 500; }
-.more { display: contents; }
-.more summary { list-style: none; color: var(--muted); font-weight: 500; }
-.more summary::-webkit-details-marker { display: none; }
 .prompt { padding: 0 12px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .prompt textarea { width: 100%; resize: vertical; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
 .prompt-actions { display: flex; justify-content: space-between; margin-top: 8px; }
