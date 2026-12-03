@@ -59,9 +59,11 @@ export interface ListOptions {
   statuses: string[];
   hosts: string[];
   hideIdle: boolean;
+  /** Collapsed groups as `<groupBy>:<group key>`. */
+  collapsed: string[];
 }
 
-export const DEFAULT_OPTIONS: ListOptions = { groupBy: "workspace", sortBy: "name", query: "", statuses: [], hosts: [], hideIdle: false };
+export const DEFAULT_OPTIONS: ListOptions = { groupBy: "workspace", sortBy: "name", query: "", statuses: [], hosts: [], hideIdle: false, collapsed: [] };
 
 /** Order for status groups and the status sort; anything else ranks after these. */
 export const STATUS_RANK: readonly string[] = ["blocked", "working", "idle", "done"];
@@ -71,6 +73,8 @@ export interface Group {
   title: string;
   /** Set only when grouping by host. */
   online?: boolean;
+  /** Shown as its header only; always false while the search box has text. */
+  collapsed: boolean;
   rows: Row[];
 }
 
@@ -180,12 +184,51 @@ export function view(m: Model, opts: ListOptions = DEFAULT_OPTIONS): View {
   }
   // An offline host keeps its header under host grouping even when the filters leave it empty.
   if (opts.groupBy === "host") for (const h of hostStates) if (!h.online && !byKey.has(h.host)) byKey.set(h.host, []);
+  const searching = opts.query.trim() !== "";
+  const collapsedKeys = new Set(opts.collapsed);
   const groups: Group[] = [...byKey.keys()].sort(compareGroupKeys(opts.groupBy)).map((key) => {
-    const g: Group = { key, title: opts.groupBy === "status" ? statusTitle(key) : key, rows: byKey.get(key)!.sort(rowOrder(opts.sortBy)) };
+    const g: Group = {
+      key,
+      title: opts.groupBy === "status" ? statusTitle(key) : key,
+      collapsed: !searching && collapsedKeys.has(collapseKey(opts.groupBy, key)),
+      rows: byKey.get(key)!.sort(rowOrder(opts.sortBy)),
+    };
     if (opts.groupBy === "host") g.online = m.hosts.get(key)!.online;
     return g;
   });
   return { needsInput: pinned, groups, hostStates, shown: shown.length, total: rows.length };
+}
+
+// ---------- collapsed groups ----------
+
+/** The stored key of a group: collapsing workspace `macbook` leaves host `macbook` alone. */
+export function collapseKey(groupBy: GroupBy, key: string): string {
+  return `${groupBy}:${key}`;
+}
+
+export function toggleCollapsed(o: ListOptions, key: string): ListOptions {
+  return { ...o, collapsed: o.collapsed.includes(key) ? o.collapsed.filter((k) => k !== key) : [...o.collapsed, key] };
+}
+
+/** Collapse every given group of the current grouping, keeping other groupings' entries. */
+export function collapseAll(o: ListOptions, groups: readonly Group[]): ListOptions {
+  const add = groups.map((g) => collapseKey(o.groupBy, g.key)).filter((k) => !o.collapsed.includes(k));
+  return { ...o, collapsed: [...o.collapsed, ...add] };
+}
+
+/** Expand every group of the current grouping, keeping other groupings' entries. */
+export function expandAll(o: ListOptions): ListOptions {
+  const prefix = `${o.groupBy}:`;
+  return { ...o, collapsed: o.collapsed.filter((k) => !k.startsWith(prefix)) };
+}
+
+/** Header suffix: `· 5`, or `· 5（2 working、1 blocked）` when any row is working or blocked. */
+export function groupSummary(g: Group): string {
+  const parts = (["working", "blocked"] as const)
+    .map((s) => [s, g.rows.filter((r) => r.status === s).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([s, n]) => `${n} ${s}`);
+  return parts.length ? `· ${g.rows.length}（${parts.join("、")}）` : `· ${g.rows.length}`;
 }
 
 // ---------- list preferences ----------
@@ -197,6 +240,10 @@ export type ListPrefs = Omit<ListOptions, "query">;
 
 const GROUP_BYS: readonly GroupBy[] = ["host", "workspace", "status"];
 const SORT_BYS: readonly SortBy[] = ["name", "status", "turn"];
+
+/** Stored collapsed entries kept; ~18 groups exist today, so this only stops unbounded growth. */
+export const MAX_COLLAPSED = 200;
+const COLLAPSE_KEY = /^(host|workspace|status):.+/s;
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
@@ -217,12 +264,13 @@ export function parsePrefs(text: string | null): ListPrefs {
     statuses: strings(r.statuses),
     hosts: strings(r.hosts),
     hideIdle: r.hideIdle === true,
+    collapsed: strings(r.collapsed).filter((k) => COLLAPSE_KEY.test(k)).slice(0, MAX_COLLAPSED),
   };
 }
 
 /** The choices to store, without the search text. */
 export function serializePrefs(o: ListOptions): string {
-  return JSON.stringify({ v: 1, groupBy: o.groupBy, sortBy: o.sortBy, statuses: o.statuses, hosts: o.hosts, hideIdle: o.hideIdle });
+  return JSON.stringify({ v: 1, groupBy: o.groupBy, sortBy: o.sortBy, statuses: o.statuses, hosts: o.hosts, hideIdle: o.hideIdle, collapsed: o.collapsed });
 }
 
 /** Reconnect delays for the page: 1 s doubling up to 30 s. */

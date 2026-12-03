@@ -13,7 +13,12 @@ import {
   afterCreate,
   armStep,
   closeFeedback,
+  collapseAll,
+  collapseKey,
   createFeedback,
+  expandAll,
+  groupSummary,
+  toggleCollapsed,
   createHostsFor,
   composeScreen,
   emptyModel,
@@ -246,12 +251,22 @@ function render() {
       if (g.online === false) sec.className = "stale";
       const h = document.createElement("h2");
       h.className = `host-head${g.online === false ? " offline" : ""}`;
+      // The toggle is its own button so the "＋" beside it never collapses the group.
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "toggle";
+      toggle.setAttribute("aria-expanded", String(!g.collapsed));
+      const caret = document.createElement("span");
+      caret.className = "caret";
+      caret.textContent = g.collapsed ? "▸" : "▾";
       const name = document.createElement("span");
       name.textContent = g.title;
       const state = document.createElement("span");
       state.className = "state";
-      state.textContent = g.online === false ? `· 離線 offline（資料可能過時）· ${g.rows.length}` : `· ${g.rows.length}`;
-      h.append(name, state);
+      state.textContent = g.online === false ? `· 離線 offline（資料可能過時）${groupSummary(g)}` : groupSummary(g);
+      toggle.append(caret, name, state);
+      toggle.onclick = () => setOptions(toggleCollapsed(opts, collapseKey(opts.groupBy, g.key)));
+      h.append(toggle);
       if (opts.groupBy === "workspace" && createHostsFor(g).length > 0) {
         const add = document.createElement("button");
         add.type = "button";
@@ -262,7 +277,7 @@ function render() {
         h.append(add);
       }
       sec.append(h);
-      if (g.rows.length > 0) {
+      if (g.rows.length > 0 && !g.collapsed) {
         const ul = document.createElement("ul");
         ul.className = "rows";
         ul.append(...g.rows.map((r) => rowButton(r, showHost)));
@@ -588,6 +603,9 @@ function wireListControls() {
   }
   $<HTMLInputElement>("hide-idle").onchange = (e) => setOptions({ ...opts, hideIdle: (e.target as HTMLInputElement).checked });
   $("clear").onclick = () => setOptions(clearFilters(opts));
+  // Every group of the current grouping, including ones the search or filters hide right now.
+  $("collapse-all").onclick = () => setOptions(collapseAll(opts, view(model, clearFilters(opts)).groups));
+  $("expand-all").onclick = () => setOptions(expandAll(opts));
 }
 
 function wire() {

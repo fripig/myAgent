@@ -14,7 +14,7 @@
 - `shared/protocol.ts`：兩邊共用的訊息格式與限制。
 - 規格與設計：`docs/spectra/changes/claude-session-remote/`。
 
-網頁的 session 列表可以切換分組（Workspace／主機／狀態，預設 Workspace，即 Herdr 名稱「 / 」前那段），排序（名稱／狀態／Turn），並用文字搜尋、狀態、主機、「隱藏閒置」過濾。分組、排序與篩選記在各瀏覽器的 localStorage（搜尋文字不記）。「需要輸入」區塊不受篩選影響。
+網頁的 session 列表可以切換分組（Workspace／主機／狀態，預設 Workspace，即 Herdr 名稱「 / 」前那段），排序（名稱／狀態／Turn），並用文字搜尋、狀態、主機、「隱藏閒置」過濾。點組標題可以收合或展開該組（收合時標題仍顯示數量與 working、blocked 各幾個），也可以「全部收合／全部展開」；有搜尋文字時所有組暫時展開。分組、排序、篩選與收合狀態記在各瀏覽器的 localStorage（搜尋文字不記）。「需要輸入」區塊不受篩選影響。
 
 ## 安全模型
 

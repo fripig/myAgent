@@ -279,7 +279,7 @@ test("Choice survives reload: query is not stored", () => {
   assert.equal(PREFS_KEY, "csr.listPrefs");
   const chosen = opts({ groupBy: "status", sortBy: "turn", query: "news", statuses: ["working"], hosts: ["macbook"], hideIdle: true });
   const text = serializePrefs(chosen);
-  assert.deepEqual(JSON.parse(text), { v: 1, groupBy: "status", sortBy: "turn", statuses: ["working"], hosts: ["macbook"], hideIdle: true });
+  assert.deepEqual(JSON.parse(text), { v: 1, groupBy: "status", sortBy: "turn", statuses: ["working"], hosts: ["macbook"], hideIdle: true, collapsed: [] });
   assert.ok(!text.includes("news"));
   assert.deepEqual({ ...parsePrefs(text), query: "" }, { ...chosen, query: "" });
 });
