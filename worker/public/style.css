@@ -117,6 +117,15 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
 .panel-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .panel-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { font-size: 12px; color: var(--muted); }
+/* The session panel's head holds eight items; below ~600 px of panel width the name got squeezed to
+   nothing. There the back button and the name take the first line and the controls wrap below. */
+#panel { container-type: inline-size; }
+@container (max-width: 599px) {
+  #panel .panel-head { flex-wrap: wrap; row-gap: 6px; }
+  #panel .panel-title { flex-basis: calc(100% - 52px); }
+  #panel .panel-title .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #panel #refresh { margin-left: auto; }
+}
 .ghost { background: none; border: 0; font-size: 18px; padding: 4px 8px; cursor: pointer; color: var(--muted); }
 .status-msg { margin: 0; padding: 8px 12px; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
 .offline-note { margin: 0; padding: 8px 12px; color: var(--danger); font-size: 13px; }
