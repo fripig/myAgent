@@ -14,6 +14,12 @@ Herdr 的下載與安裝：
 - 按鍵回答、送 prompt
 - 點選、捲動、中斷
 
+<p align="center">
+  <img src="docs/images/answer-flow.webp" width="300" alt="在手機上打開等待授權的 session，點回答卡片的「1. Yes」，終端機畫面更新為測試通過，回到列表後「需要輸入」少了一個">
+</p>
+
+<sub>畫面中的主機、專案、路徑、issue 與人名都是示範資料。</sub>
+
 ```
 手機/瀏覽器 ──HTTPS/WSS──▶ Cloudflare Access ──▶ Worker ＋ Hub Durable Object
                                                         ▲
@@ -53,6 +59,8 @@ repo 裡沒有任何人的個人設定：
 
 ### Session 列表
 
+<img src="docs/images/list.png" width="300" alt="Session 列表：依 workspace 分組，上方是需要輸入的 session">
+
 - **分組**：Workspace／主機／狀態。預設是 Workspace，也就是 Herdr 名稱「 / 」前面那段。
 - **排序**：名稱／狀態／Turn。
 - **篩選**：文字搜尋、狀態、主機、「隱藏閒置」。
@@ -63,6 +71,8 @@ repo 裡沒有任何人的個人設定：
 - 分組、排序、篩選與收合狀態記在各瀏覽器的 localStorage。搜尋文字不記。
 
 ### 終端機畫面
+
+<img src="docs/images/answer.png" width="300" alt="Session 面板：上方是回答卡片，下方是終端機畫面與按鍵">
 
 打開 session 時，畫面是網頁裡的 xterm.js 終端機，顯示 agent 從 herdr-core 轉送過來的原始輸出。顏色、粗體、游標位置和全螢幕程式都和電腦上一樣。
 
@@ -78,6 +88,8 @@ repo 裡沒有任何人的個人設定：
 
 ### Issues
 
+<img src="docs/images/issues.png" width="300" alt="Issues 看板：依狀態分組的 open issue">
+
 session 面板的「Issues」按鈕，列出該 session 所在 git repo 裡指派給你的 open issue。
 
 - `origin` 在 github.com 用 `gh`，其他用 `glab`。主機上要裝好並登入對應的工具。
@@ -90,6 +102,8 @@ session 面板的「Issues」按鈕，列出該 session 所在 git repo 裡指�
   - `▶`：開一個叫 `#<id> <標題>` 的新 session。第一句固定是請 Claude 讀這張 issue 和留言，摘要後停下。
 
 ### Spectra
+
+<img src="docs/images/spectra.png" width="300" alt="Spectra change 列表，展開一個 change 的文件與指令按鈕"> <img src="docs/images/spectra-doc.png" width="300" alt="用 markdown 檢視 proposal.md">
 
 session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change。設計參考 Herdr 桌面版的 spectra-viewer mod。
 
