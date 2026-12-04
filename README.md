@@ -1,6 +1,13 @@
 # claude-session-remote
 
-用一個網頁（手機也能用）查看並操作多台電腦上、在 Herdr（herdr-core）裡執行的 Claude Code session：哪個在等授權、看即時畫面、按鍵回答、送 prompt、點選與捲動、中斷。
+用一個網頁（手機也能用）查看並操作多台電腦上的 Claude Code session。這些 session 跑在 Herdr（herdr-core）裡。
+
+可以做的事：
+
+- 看哪個 session 在等授權
+- 看即時畫面
+- 按鍵回答、送 prompt
+- 點選、捲動、中斷
 
 ```
 手機/瀏覽器 ──HTTPS/WSS──▶ Cloudflare Access ──▶ Worker ＋ Hub Durable Object
@@ -9,55 +16,162 @@
              agent 透過 `hc` 操作本機的 Herdr 終端機
 ```
 
-- `worker/`：Cloudflare Worker、Hub Durable Object、網頁（`public/`、`src/dashboard/`）。
-- `agent/`：host agent（Node 26 直接跑 TypeScript，沒有 runtime 相依套件）。
-- `shared/protocol.ts`：兩邊共用的訊息格式與限制。
-- `docs/setup.md`：**啟動教學**，從 clone 到手機打開網頁。
-- 規格：`docs/spectra/specs/`；設計與變更紀錄：`docs/spectra/changes/archive/`。
+## 目錄
+
+| 路徑 | 內容 |
+|---|---|
+| `worker/` | Cloudflare Worker、Hub Durable Object、網頁（`public/`、`src/dashboard/`） |
+| `agent/` | host agent（Node 26 直接跑 TypeScript，沒有 runtime 相依套件） |
+| `shared/protocol.ts` | 兩邊共用的訊息格式與限制 |
+| `docs/setup.md` | **啟動教學**：從 clone 到手機打開網頁 |
+| `docs/spectra/specs/` | 規格 |
+| `docs/spectra/changes/archive/` | 設計與變更紀錄 |
 
 ## 自己部署一份，不共用
 
-這個專案沒有共用的服務。每個人 clone 一份，部署到自己的 Cloudflare 帳號、用自己的 Cloudflare Access 保護，agent 只連自己的 Worker。網址、service token 和 host token 都不要給別人用；別人想用，請他照 [`docs/setup.md`](docs/setup.md) 部署自己的一份。
+這個專案沒有共用的服務。每個人：
 
-repo 裡沒有任何人的個人設定：Cloudflare 帳號、Access team domain 與 AUD 放在各自的 `worker/wrangler.jsonc`（從 `wrangler.example.jsonc` 複製，已列入 gitignore）；token 放在 Worker secret 和各台電腦的 `~/.config/claude-session-remote/agent.json`。
+1. clone 一份；
+2. 部署到自己的 Cloudflare 帳號；
+3. 用自己的 Cloudflare Access 保護；
+4. 讓 agent 只連自己的 Worker。
 
-網頁的 session 列表可以切換分組（Workspace／主機／狀態，預設 Workspace，即 Herdr 名稱「 / 」前那段），排序（名稱／狀態／Turn），並用文字搜尋、狀態、主機、「隱藏閒置」過濾。點組標題可以收合或展開該組（收合時標題仍顯示數量與 working、blocked 各幾個），也可以「全部收合／全部展開」；有搜尋文字時所有組暫時展開。分組、排序、篩選與收合狀態記在各瀏覽器的 localStorage（搜尋文字不記）。「需要輸入」區塊不受篩選影響。
+網址、service token 和 host token 都不要給別人用。別人想用，請他照 [`docs/setup.md`](docs/setup.md) 部署自己的一份。
 
-打開一個 session 時，畫面是網頁裡的 xterm.js 終端機，顯示 agent 從 herdr-core 轉送過來的原始輸出，所以顏色、粗體、游標位置和全螢幕程式都和電腦上一樣，也可以往上捲看最近 160 行歷史（最多保留 1000 行）：
+repo 裡沒有任何人的個人設定：
 
-- **尺寸固定跟電腦一致**：agent 用 `hc get` 讀到的寬高去 attach，所以從手機看不會把電腦上的終端機縮小。網頁會把字縮小到符合面板寬度，最小 6 px，再寬就左右捲動。電腦上的視窗改變大小時，網頁會跟著改。
+- Cloudflare 帳號、Access team domain 與 AUD：放在各自的 `worker/wrangler.jsonc`。這個檔案從 `wrangler.example.jsonc` 複製，已列入 gitignore。
+- token：放在 Worker secret，以及各台電腦的 `~/.config/claude-session-remote/agent.json`。
+
+## 功能
+
+### Session 列表
+
+- **分組**：Workspace／主機／狀態。預設是 Workspace，也就是 Herdr 名稱「 / 」前面那段。
+- **排序**：名稱／狀態／Turn。
+- **篩選**：文字搜尋、狀態、主機、「隱藏閒置」。
+- **收合**：點組標題可以收合或展開，也可以「全部收合／全部展開」。
+  - 收合時，標題仍顯示數量，以及 working、blocked 各幾個。
+  - 有搜尋文字時，所有組暫時展開。
+- 「需要輸入」區塊不受篩選影響。
+- 分組、排序、篩選與收合狀態記在各瀏覽器的 localStorage。搜尋文字不記。
+
+### 終端機畫面
+
+打開 session 時，畫面是網頁裡的 xterm.js 終端機，顯示 agent 從 herdr-core 轉送過來的原始輸出。顏色、粗體、游標位置和全螢幕程式都和電腦上一樣。
+
+- **歷史**：可以往上捲看最近 160 行，最多保留 1000 行。
+- **尺寸跟電腦一致**：agent 用 `hc get` 讀到的寬高去 attach，所以從手機看不會把電腦上的終端機縮小。
+  - 網頁會把字縮小到符合面板寬度，最小 6 px，再寬就左右捲動。
+  - 電腦上的視窗改變大小時，網頁會跟著改。
 - **鍵盤**：網頁上的終端機不接受打字，輸入一律走按鍵按鈕和 prompt 框。
-- **滑鼠**：程式有開啟滑鼠回報時（例如支援滑鼠的 TUI），點擊、觸控點一下、滾輪、上下滑動都會送進程式；沒開時，滾輪和滑動只捲動網頁上的歷史，不會送出任何東西。
-- 右上角 ↻ 會重新連接畫面串流，從完整畫面重新開始。
+- **滑鼠**：
+  - 程式有開啟滑鼠回報時（例如支援滑鼠的 TUI），點擊、觸控點一下、滾輪、上下滑動都會送進程式。
+  - 沒開時，滾輪和滑動只捲動網頁上的歷史，不會送出任何東西。
+- **重新連接**：右上角 ↻ 會重新連接畫面串流，從完整畫面重新開始。
 
-session 面板的「Issues」按鈕列出該 session 所在 git repo 裡指派給你的 open issue（`origin` 在 github.com 用 `gh`，其他用 `glab`），依 repo 根目錄 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的「## Issue 狀態」清單分組，沒有這段就用預設的 `進行中`／`檢驗中`／`測試站待檢驗`／`正式站待檢驗`／`已上線待檢驗`／`可處理`／`討論中`／`已完成`，最後一項預設收起。點票號開 issue 頁；`↪` 列出同一台電腦、同一個 repo 裡名稱或路徑提到這張票（`#12`、`gl-12-`、`issue 12`…）的 session，點了切過去；`▶` 開一個叫 `#<id> <標題>` 的新 session，第一句固定是請 Claude 讀這張 issue 和留言、摘要後停下。主機上要裝好並登入 `gh` 或 `glab`。
+### Issues
 
-session 面板的「Spectra」按鈕列出該 session 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change（參考 Herdr 桌面版的 spectra-viewer mod）：進行中、暫存、已封存三組（已封存預設收起），每個 change 顯示任務進度（`tasks.md` 的勾選數）、提案人與日期，可依修改時間／建立時間／名稱排序、依名稱篩選，提案人超過一位時可依提案人篩選。排序與收合記在瀏覽器的 localStorage。點 change 展開後：點文件用 markdown 檢視（內容一律當純文字顯示）；`discuss`／`apply`／`ingest`／`archive`／`commit` 把 `/spectra-<指令> <change>` 填進 prompt 框，**不會自動送出**；「複製名稱」只複製名稱。已封存的 change 沒有指令按鈕。按「重新整理」才會重新讀取，不會自動更新。
+session 面板的「Issues」按鈕，列出該 session 所在 git repo 裡指派給你的 open issue。
+
+- `origin` 在 github.com 用 `gh`，其他用 `glab`。主機上要裝好並登入對應的工具。
+- **分組**：依 repo 根目錄 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的「## Issue 狀態」清單。
+  - 沒有這段時，使用預設的 `進行中`／`檢驗中`／`測試站待檢驗`／`正式站待檢驗`／`已上線待檢驗`／`可處理`／`討論中`／`已完成`。
+  - 最後一項預設收起。
+- **操作**：
+  - 點票號：開 issue 頁。
+  - `↪`：列出同一台電腦、同一個 repo 裡，名稱或路徑提到這張票（`#12`、`gl-12-`、`issue 12`…）的 session，點了切過去。
+  - `▶`：開一個叫 `#<id> <標題>` 的新 session。第一句固定是請 Claude 讀這張 issue 和留言，摘要後停下。
+
+### Spectra
+
+session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change。設計參考 Herdr 桌面版的 spectra-viewer mod。
+
+- **分組**：進行中、暫存、已封存。已封存預設收起。
+- **每個 change 顯示**：任務進度（`tasks.md` 的勾選數）、提案人與日期。
+- **排序**：修改時間／建立時間／名稱。
+- **篩選**：依名稱；提案人超過一位時，也可以依提案人。
+- 排序與收合記在瀏覽器的 localStorage。
+- 點 change 展開後：
+  - 點文件：用 markdown 檢視，內容一律當純文字顯示。
+  - `discuss`／`apply`／`ingest`／`archive`／`commit`：把 `/spectra-<指令> <change>` 填進 prompt 框，**不會自動送出**。
+  - 「複製名稱」：只複製名稱。
+  - 已封存的 change 沒有指令按鈕。
+- 按「重新整理」才會重新讀取，不會自動更新。
 
 ## 安全模型
 
-- **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
-  - `owner`：只允許你自己的 email 登入，給瀏覽器用；
-  - `host-agents`：一組 service token，給你各台電腦的 agent 用。
-- **Worker 本身也會驗 Access JWT**（team domain 的金鑰、應用程式 AUD、有效期）：
-  - 除了 `/agent` 以外的路徑（網頁、`/ws`），JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
-  - `/agent` 另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
-- **電腦不開放任何對外連入的 port**。agent 只往外連 Worker，而且只接受這些動作：
-  - `list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`、`spectra`、`spectra-doc`；
-  - 只會執行 `hc` 的 `ls`、`events`、`get`、`read`、`send`、`keys`、`interrupt`、`run`、`kill`、`rm`、`connect`。`connect` 只用來呼叫 `hello` 和 `terminal.attach`，替畫面串流開一條連線；
-  - 只能對 `claude-code` 而且還活著的終端機操作；
-  - 按鍵限定 1–9、enter、esc、up、down、tab、end；網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
-  - **滑鼠（`mouse`）**：網頁只送「哪種動作、哪個鍵、第幾欄第幾列」，agent 自己組出滑鼠的 escape sequence。只有在這個網頁正在看這個 session、程式自己開了滑鼠回報、位置在畫面內時才會送，不接受網頁傳來的任何原始位元組。
-- **新建 session（`create`）**：網頁只指定同一台電腦上一個現有的 Claude Code session，新 session 開在它的資料夾、同一個 Herdr 桌面版 space。agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`，名稱最多 64 字、單獨一個參數。網頁不能指定路徑、程式或參數。每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
-  - 帶 issue 編號（1–999999 的整數）時，agent 在名稱後面多加一個參數當第一句 prompt，內容固定，只有編號和 `gh`／`glab` 會變；網頁不能指定 prompt 文字。
-- **列出 issue（`issues`）**：只對活著的 Claude Code session 的資料夾執行。除了 `hc`，agent 只會啟動 `/bin/zsh -lc 'exec "$@"' csr` 加上這幾組固定指令：`git rev-parse --show-toplevel`、`git remote get-url origin`、`gh issue list --assignee @me …`、`glab issue list --assignee=@me …`，每次最多 12 秒、輸出最多 1 MiB。只讀 repo 根目錄的 `CLAUDE.md` 解析狀態清單，不回傳檔案內容。不會改 issue。
-- **Spectra change（`spectra`、`spectra-doc`）**：只對活著的 Claude Code session 的資料夾執行，唯讀。agent 透過同一個固定 login shell 只跑 `git rev-parse --show-toplevel` 和 `git rev-parse --path-format=absolute --git-common-dir`，其餘用 Node 直接讀檔：
-  - 讀 repo 根目錄的 `.spectra.yaml` 決定 `spec_dir`（沒寫就是 `openspec`；指到 repo 外會改用 `openspec`）；
-  - `spectra` 只列三個資料夾的 change：`<spec_dir>/changes/`、`<spec_dir>/changes/archive/`、git 目錄下的 `spectra-app/changes/`（暫存）。只讀其中的 `tasks.md`、`.openspec.yaml` 和 `.md` 檔名與修改時間，不跟著 symlink 進資料夾，最多 1000 個 change、每個 100 份文件；
-  - `spectra-doc` 一次讀一份 `.md`，位置寫成 `<組>/<change>/<檔案>`。含 `..`、控制字元、反斜線或不是 `.md` 的一律拒絕；解開 symlink 後的實際路徑必須還在該組資料夾內，單檔最多 256 KiB。
-  - 網頁上的 `discuss`／`apply`／`ingest`／`archive`／`commit` 按鈕只把 `/spectra-<指令> <change>` 填進 prompt 框，不會自動送出，送出走原本的 `send`。
-- **關閉 session（`close`）**：對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。網頁要連按兩次「關閉」。對話之後仍可在該資料夾用 `claude --resume` 接回。
-- **沒有一般 shell**。
+### 認證
+
+**整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
+
+- `owner`：只允許你自己的 email 登入，給瀏覽器用。
+- `host-agents`：一組 service token，給你各台電腦的 agent 用。
+
+**Worker 本身也會驗 Access JWT**（team domain 的金鑰、應用程式 AUD、有效期）：
+
+- `/agent` 以外的路徑（網頁、`/ws`）：JWT 必須帶 `email`。所以光拿 service token 打不開網頁，也不能操作另一台電腦的 session。
+- `/agent`：另外要 `Authorization: Bearer <token>`，比對 secret `AGENT_TOKENS`（每台主機一組）。比對到哪一組，就決定連線的主機身分，agent 無法冒充別台主機。
+
+### agent 的限制
+
+**電腦不開放任何對外連入的 port**，agent 只往外連 Worker。**沒有一般 shell。**
+
+- **接受的動作**：`list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`、`spectra`、`spectra-doc`。
+- **執行的 `hc` 指令**：`ls`、`events`、`get`、`read`、`send`、`keys`、`interrupt`、`run`、`kill`、`rm`、`connect`。
+  - `connect` 只用來呼叫 `hello` 和 `terminal.attach`，替畫面串流開一條連線。
+- **操作對象**：只限 `claude-code` 而且還活著的終端機。
+- **按鍵**：限定 1–9、enter、esc、up、down、tab、end。網頁只提供 ↑ ↓ Tab Enter Esc End 六個按鈕，1–9 不在網頁上。
+- **滑鼠（`mouse`）**：
+  - 網頁只送「哪種動作、哪個鍵、第幾欄第幾列」，由 agent 自己組出滑鼠的 escape sequence。
+  - 只有同時符合這三個條件才會送：這個網頁正在看這個 session、程式自己開了滑鼠回報、位置在畫面內。
+  - 不接受網頁傳來的任何原始位元組。
+
+### 各動作的細節
+
+**新建 session（`create`）**
+
+- 網頁只指定同一台電腦上一個現有的 Claude Code session。新 session 開在它的資料夾、同一個 Herdr 桌面版 space。
+- agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`。名稱最多 64 字，單獨當一個參數。
+- 網頁不能指定路徑、程式或參數。
+- 每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。
+- 用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
+- 帶 issue 編號（1–999999 的整數）時，agent 在名稱後面多加一個參數當第一句 prompt。內容固定，只有編號和 `gh`／`glab` 會變；網頁不能指定 prompt 文字。
+
+**列出 issue（`issues`）**
+
+- 只對活著的 Claude Code session 的資料夾執行。
+- 除了 `hc`，agent 只會啟動 `/bin/zsh -lc 'exec "$@"' csr` 加上這幾組固定指令：
+  - `git rev-parse --show-toplevel`
+  - `git remote get-url origin`
+  - `gh issue list --assignee @me …`
+  - `glab issue list --assignee=@me …`
+- 每次最多 12 秒，輸出最多 1 MiB。
+- 只讀 repo 根目錄的 `CLAUDE.md` 解析狀態清單，不回傳檔案內容。
+- 不會改 issue。
+
+**Spectra change（`spectra`、`spectra-doc`）**
+
+- 只對活著的 Claude Code session 的資料夾執行，唯讀。
+- 透過同一個固定 login shell，只跑 `git rev-parse --show-toplevel` 和 `git rev-parse --path-format=absolute --git-common-dir`，其餘用 Node 直接讀檔。
+- `spec_dir`：讀 repo 根目錄的 `.spectra.yaml` 決定。沒寫就是 `openspec`；指到 repo 外也改用 `openspec`。
+- `spectra` 只列三個資料夾的 change：
+  - `<spec_dir>/changes/`
+  - `<spec_dir>/changes/archive/`
+  - git 目錄下的 `spectra-app/changes/`（暫存）
+
+  其中只讀 `tasks.md`、`.openspec.yaml`，以及 `.md` 的檔名與修改時間。不跟著 symlink 進資料夾。最多 1000 個 change、每個 100 份文件。
+- `spectra-doc` 一次讀一份 `.md`，位置寫成 `<組>/<change>/<檔案>`：
+  - 含 `..`、控制字元、反斜線，或不是 `.md` 的，一律拒絕。
+  - 解開 symlink 後的實際路徑必須還在該組資料夾內。
+  - 單檔最多 256 KiB。
+- 網頁上的指令按鈕只把文字填進 prompt 框，送出走原本的 `send`。
+
+**關閉 session（`close`）**
+
+- 對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。
+- 網頁要連按兩次「關閉」。
+- 對話之後仍可在該資料夾用 `claude --resume` 接回。
 
 ### 風險
 
@@ -72,6 +186,6 @@ session 面板的「Spectra」按鈕列出該 session 所在 repo 的 [Spectra](
 
 都在 [`docs/setup.md`](docs/setup.md)：
 
-- 部署 Worker、建立 Access、設定 token、檢查保護；
-- 用 `agent/scripts/install.sh` 在每台 Mac 安裝 agent（會先檢查 Access 保護，沒通過就不啟動）；
+- 部署 Worker、建立 Access、設定 token、檢查保護。
+- 用 `agent/scripts/install.sh` 在每台 Mac 安裝 agent。它會先檢查 Access 保護，沒通過就不啟動。
 - 更新、本機開發與測試、立刻停用、回到前一版、完全移除。
