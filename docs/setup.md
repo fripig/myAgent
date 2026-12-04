@@ -28,7 +28,9 @@
 
 - macOS（agent 用 launchd 常駐，目前只支援 macOS）。
 - Node 26 以上（agent 直接跑 TypeScript，沒有其他相依套件）。
-- Herdr（`herdr-core`，預設路徑 `~/.local/bin/herdr-core`），版本要支援 `hc connect` 的 framed attach（0.1.21 以上）。Claude Code 要在 Herdr 的終端機裡執行，網頁才看得到。
+- [Herdr](https://herdr.dev)（`herdr-core`，預設路徑 `~/.local/bin/herdr-core`），版本要支援 `hc connect` 的 framed attach（0.1.21 以上）。Claude Code 要在 Herdr 的終端機裡執行，網頁才看得到。
+  - 桌面版：[herdr.dev/download](https://herdr.dev/download/)
+  - herdr-core：[herdr.dev/core](https://herdr.dev/core/)
 - 選用：`gh` 或 `glab` 已登入，網頁上的「Issues」才能列出指派給你的 issue。
 
 ## 2. 部署 Worker

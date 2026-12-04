@@ -274,7 +274,7 @@ tail -3 ~/Library/Logs/claude-session-remote.log          # 預期最後是 conn
 | 訊息 | 處理 |
 |---|---|
 | `Node 26+ not found` | 設定 `CSR_NODE` 為絕對路徑 |
-| `herdr-core not found` | 設定 `CSR_HC`，或請使用者先安裝 Herdr |
+| `herdr-core not found` | 設定 `CSR_HC`，或請使用者先從 [herdr.dev/core](https://herdr.dev/core/) 安裝 Herdr |
 | `expected a 302 to <team>.cloudflareaccess.com` | 回到第 3、5 步 |
 | `the service token was not accepted` | Client ID／Secret 錯了，用 `--reconfigure` 重新輸入 |
 | `expected 401` | 回到第 4 步檢查 `wrangler.jsonc` 和 `AGENT_TOKENS` |
