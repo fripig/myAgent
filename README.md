@@ -1,6 +1,11 @@
 # claude-session-remote
 
-用一個網頁（手機也能用）查看並操作多台電腦上的 Claude Code session。這些 session 跑在 Herdr（herdr-core）裡。
+用一個網頁（手機也能用）查看並操作多台電腦上的 Claude Code session。這些 session 跑在 [Herdr](https://herdr.dev)（[herdr-core](https://herdr.dev/core/)）裡。
+
+Herdr 的下載與安裝：
+
+- 桌面版：[herdr.dev/download](https://herdr.dev/download/)
+- herdr-core：[herdr.dev/core](https://herdr.dev/core/)。host agent 需要它，預設路徑是 `~/.local/bin/herdr-core`。
 
 可以做的事：
 
