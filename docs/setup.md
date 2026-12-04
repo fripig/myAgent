@@ -2,7 +2,7 @@
 
 這個專案沒有共用的服務。每個人都 clone 一份，部署到**自己的** Cloudflare 帳號，用**自己的** Cloudflare Access 保護，agent 也只連自己的 Worker。不要把你的網址、service token 或 host token 給別人用；要給別人用，請他照這份文件部署他自己的一份。
 
-想讓 AI agent（例如 Claude Code）代你部署，請它讀 [`agent-deploy.md`](agent-deploy.md)。
+想讓 AI agent（例如 Claude Code）代你部署，請它讀 [`agent-deploy.md`](agent-deploy.md)。那份只寫 agent 額外要守的規則、分工和回報內容，步驟本身仍以這份為準。
 
 整個流程大約 20–30 分鐘：
 
@@ -54,6 +54,8 @@ npm run deploy
 
 記下輸出裡的 Worker 網址，例如 `claude-session-remote.<你的子網域>.workers.dev`，下面用 `<worker>` 表示。
 
+確認它現在一律拒絕：`curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/` 應該是 `403`。
+
 ## 3. 建立 Access
 
 在 Cloudflare dashboard 進入 **Zero Trust → Access**：
@@ -80,43 +82,62 @@ npm run deploy
    }
    ```
 
-2. 幫每台電腦取一個主機 ID（小寫英數與 `-`，1–32 字，例如 `macbook`、`studio`），各產生一組 token：
+2. 幫每台電腦取一個主機 ID（小寫英數與 `-`，1–32 字，例如 `macbook`、`studio`）。下面這段替每台各產生一組 token，寫進權限 600 的檔案，再存成 Worker secret。token 不會印在畫面上，也不會留在 shell history：
 
    ```sh
-   openssl rand -hex 32   # 每台各跑一次
+   umask 077
+   mkdir -p ~/.config/claude-session-remote
+   T=~/.config/claude-session-remote/agent-tokens.json
+   node -e '
+     const ids = process.argv.slice(1);
+     const out = Object.fromEntries(ids.map(id => [id, require("crypto").randomBytes(32).toString("hex")]));
+     process.stdout.write(JSON.stringify(out));
+   ' macbook studio > "$T"                 # 換成你的主機 ID
+   chmod 600 "$T"
+   npx wrangler secret put AGENT_TOKENS < "$T"
    ```
 
-   把它們寫成一個 secret。這組 JSON 之後裝 agent 時會用到，請存在你的密碼管理器裡：
+   `agent-tokens.json` 之後裝 agent 時會用到，也請存一份到你的密碼管理器。
 
-   ```sh
-   printf '{"macbook":"<token1>","studio":"<token2>"}' | npx wrangler secret put AGENT_TOKENS
-   ```
-
-   之後要新增電腦，就用完整的新 JSON 再 `secret put` 一次。
+   - **已經有 `AGENT_TOKENS`**：不要重新產生，否則每台電腦的舊 token 都會失效。新增電腦的方式見「[新增一台電腦](#新增一台電腦)」。
 
 3. 重新部署：`npm run deploy`。
 
 ## 5. 檢查保護
 
-三個都要符合，才能進行下一步：
+先把 service token 存成一個權限 600 的 header 檔，讓 secret 不出現在指令參數裡。輸入 Secret 時畫面不會顯示：
+
+```sh
+umask 077; mkdir -p ~/.config/claude-session-remote
+read -r -p 'Client ID: ' I; read -r -s -p 'Client Secret: ' S; echo
+printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$I" "$S" > ~/.config/claude-session-remote/access-headers.txt
+unset I S
+```
+
+然後跑三項檢查：
 
 ```sh
 W=https://<worker>
+H=~/.config/claude-session-remote/access-headers.txt
 WS=(-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')
 
-# 不帶憑證：302，轉到 <team>.cloudflareaccess.com 的登入頁
+# A. 不帶憑證
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "$W/ws"
-
-# 只帶 service token 開網頁：403（service token 沒有 email，不能開網頁）
-curl -s -o /dev/null -w '%{http_code}\n' -H 'CF-Access-Client-Id: <id>' -H 'CF-Access-Client-Secret: <secret>' "$W/"
-
-# service token＋錯的 bearer 連 /agent：401
-curl -s -o /dev/null -w '%{http_code}\n' -H 'CF-Access-Client-Id: <id>' -H 'CF-Access-Client-Secret: <secret>' \
-  "${WS[@]}" -H 'Authorization: Bearer wrong' "$W/agent"
+# B. 只帶 service token 開網頁
+curl -s -o /dev/null -w '%{http_code}\n' -H @"$H" "$W/"
+# C. service token＋錯的 bearer 連 /agent
+curl -s -o /dev/null -w '%{http_code}\n' -H @"$H" "${WS[@]}" -H 'Authorization: Bearer wrong' "$W/agent"
 ```
 
-- 第一個不是 302：Access 應用程式的網域沒有涵蓋 `<worker>`。
-- 第三個是 403：`ACCESS_TEAM_DOMAIN` 或 `ACCESS_AUD` 填錯，或是 service token 沒加進 `host-agents` policy。
+三項都要符合預期，才能進行下一步：
+
+| 檢查 | 預期 | 不符合時 |
+|---|---|---|
+| A | `302 https://<team>.cloudflareaccess.com/...`（轉到登入頁） | Access 應用程式的網域沒有涵蓋 `<worker>`，檢查第 3 步的 Domain。 |
+| B | `403`（service token 沒有 email，不能開網頁） | service token 能開網頁是嚴重問題，先停下，不要繼續。 |
+| C | `401` | 回 `403`：`ACCESS_TEAM_DOMAIN`／`ACCESS_AUD` 填錯，或 service token 沒加進 `host-agents` policy。回 `302`：Client ID 或 Secret 錯了。 |
+
+`access-headers.txt` 先留著。要在這台電腦用環境變數安裝 agent 時會用到（見第 6 步），裝完就刪掉。
 
 ## 6. 在每台電腦安裝 agent
 
@@ -140,11 +161,38 @@ agent/scripts/install.sh
 2. 把設定寫進 `~/.config/claude-session-remote/agent.json`（權限 600，agent 會拒絕權限更寬的設定檔）。
 3. 做第 5 步的第一和第三項檢查，任何一項沒過就停下，不會啟動 agent。
 4. 產生 `~/Library/LaunchAgents/com.myagent.claude-session-remote.plist`，用 launchd 常駐（開機登入後自動啟動、掛掉會重啟）。
-5. 等 log 出現 `connected to hub` 才算完成。
+5. 等 log 出現 `connected to hub` 才算完成，最後一行是 `==> done: the agent is connected. Log: ...`。
+
+確認 agent 有在跑：
+
+```sh
+launchctl list | grep com.myagent.claude-session-remote   # 有一行，第一欄是 PID
+tail -3 ~/Library/Logs/claude-session-remote.log          # 最後是 connected to hub
+```
+
+腳本失敗時：
+
+| 訊息 | 處理 |
+|---|---|
+| `Node 26+ not found` | 設定 `CSR_NODE` 為絕對路徑 |
+| `herdr-core not found` | 設定 `CSR_HC`，或先從 [herdr.dev/core](https://herdr.dev/core/) 安裝 Herdr |
+| `expected a 302 to <team>.cloudflareaccess.com` | 回到第 3、5 步 |
+| `the service token was not accepted` | Client ID／Secret 錯了，用 `--reconfigure` 重新輸入 |
+| `expected 401` | 回到第 4 步，檢查 `wrangler.jsonc` 和 `AGENT_TOKENS` |
+| `did not report a connection within 20 s` | 看腳本印出的 log；確認這台的主機 ID 和 token 有在 `AGENT_TOKENS` 裡 |
 
 其他用法：
 
-- 不想互動輸入：先設環境變數 `CSR_HUB_URL`、`CSR_HOST_TOKEN`、`CSR_ACCESS_CLIENT_ID`、`CSR_ACCESS_CLIENT_SECRET` 再執行。不要把 secret 寫在指令參數裡。
+- 不想互動輸入：先設環境變數 `CSR_HUB_URL`、`CSR_HOST_TOKEN`、`CSR_ACCESS_CLIENT_ID`、`CSR_ACCESS_CLIENT_SECRET` 再執行。不要把 secret 寫在指令參數裡。在第 4、5 步那台電腦上，可以直接從那兩個檔案讀：
+
+  ```sh
+  D=~/.config/claude-session-remote
+  CSR_HUB_URL=wss://<worker>/agent \
+  CSR_HOST_TOKEN="$(node -p 'require(process.argv[1])[process.argv[2]]' $D/agent-tokens.json <主機ID>)" \
+  CSR_ACCESS_CLIENT_ID="$(sed -n 's/^CF-Access-Client-Id: //p' $D/access-headers.txt)" \
+  CSR_ACCESS_CLIENT_SECRET="$(sed -n 's/^CF-Access-Client-Secret: //p' $D/access-headers.txt)" \
+    agent/scripts/install.sh
+  ```
 - Node 或 Herdr 不在預設位置：設定 `CSR_NODE=/絕對路徑/node`、`CSR_HC=/路徑/herdr-core`。launchd 不會讀 shell 的 PATH，所以 Node 一定要是絕對路徑。
 - Node 路徑含版本號（例如 nvm 的 `~/.nvm/versions/node/v26.x.y/bin/node`）時，升級 Node 後要再跑一次腳本。
 - 改 hub 網址或憑證：`agent/scripts/install.sh --reconfigure`。
@@ -163,6 +211,11 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
 ```
 
 `wrangler.jsonc` 不在 git 裡，`git pull` 不會動到它。如果 `wrangler.example.jsonc` 有新增設定（例如新的 binding 或 migration），要自己把變更合併進你的 `wrangler.jsonc`。可以用 `diff wrangler.example.jsonc wrangler.jsonc` 比對。
+
+## 新增一台電腦
+
+1. 在 `agent-tokens.json` 加上新主機和一組新 token（`openssl rand -hex 32`），再把**包含所有主機**的完整 JSON 存回去：`npx wrangler secret put AGENT_TOKENS < ~/.config/claude-session-remote/agent-tokens.json`。
+2. 在新電腦確認第 1 步的需求，再做第 6 步。
 
 ## 本機開發
 

@@ -35,7 +35,7 @@ Herdr 的下載與安裝：
 | `agent/` | host agent（Node 26 直接跑 TypeScript，沒有 runtime 相依套件） |
 | `shared/protocol.ts` | 兩邊共用的訊息格式與限制 |
 | `docs/setup.md` | **啟動教學**：從 clone 到手機打開網頁 |
-| `docs/agent-deploy.md` | 同一套部署流程，寫給代為部署的 AI agent 照著做 |
+| `docs/agent-deploy.md` | 給代為部署的 AI agent：分工、停下條件、secret 處理與回報（步驟以 setup.md 為準） |
 | `demo/` | 假資料的本機示範環境：檢查畫面、產生 README 截圖 |
 | `docs/spectra/specs/` | 規格 |
 | `docs/spectra/changes/archive/` | 設計與變更紀錄 |
