@@ -1,0 +1,9 @@
+{
+  "name": "claude-session-remote-demo",
+  "private": true,
+  "type": "module",
+  "description": "Local demo with fictional data: checks and README screenshots (see demo/README.md)",
+  "dependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}

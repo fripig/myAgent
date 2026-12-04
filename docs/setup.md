@@ -180,7 +180,10 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
 ```sh
 cd worker && npm run typecheck && npm test   # Worker（vitest）＋網頁邏輯
 cd agent && npm test                         # host agent（node --test）
+demo/run.sh check                            # 網頁在手機與桌面寬度的實際畫面（假資料）
 ```
+
+改了網頁之後，用 [`demo/`](../demo/README.md) 的假資料環境在真的 Chrome 裡檢查畫面；README 的截圖也是用它產生的。
 
 ## 回復與停用
 

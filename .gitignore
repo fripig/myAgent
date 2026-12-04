@@ -10,3 +10,7 @@ docs/spectra/.vector-search.db*
 
 # Personal Cloudflare settings (copy from worker/wrangler.example.jsonc)
 worker/wrangler.jsonc
+
+# Local demo (demo/run.sh)
+demo/out/
+demo/.state/

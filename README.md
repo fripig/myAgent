@@ -36,6 +36,7 @@ Herdr 的下載與安裝：
 | `shared/protocol.ts` | 兩邊共用的訊息格式與限制 |
 | `docs/setup.md` | **啟動教學**：從 clone 到手機打開網頁 |
 | `docs/agent-deploy.md` | 同一套部署流程，寫給代為部署的 AI agent 照著做 |
+| `demo/` | 假資料的本機示範環境：檢查畫面、產生 README 截圖 |
 | `docs/spectra/specs/` | 規格 |
 | `docs/spectra/changes/archive/` | 設計與變更紀錄 |
 
