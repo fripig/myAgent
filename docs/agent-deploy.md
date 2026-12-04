@@ -45,7 +45,7 @@
 |---|---|---|
 | [1. 準備工具](setup.md#1-準備工具) | agent | 用下面「第 1 步的檢查指令」實際確認；`wrangler login` 會開瀏覽器，請使用者執行 `! cd <repo>/worker && npx wrangler login`。問使用者登入網頁要用哪個 email。 |
 | [2. 部署 Worker](setup.md#2-部署-worker) | agent | `wrangler.jsonc` 已存在就不要覆蓋（`[ -f wrangler.jsonc ] \|\| cp …`）。最後的 `403` 檢查一定要跑。 |
-| [3. 建立 Access](setup.md#3-建立-access) | **使用者**（在 dashboard 操作） | 把 setup.md 第 3 節交給使用者，先把 `<worker>` 和 email 換成實際值。請使用者回報 **team domain** 和 **AUD Tag**（不是秘密，可以貼）；Client ID 和 Secret **不要貼到對話裡**。 |
+| [3. 建立 Access](setup.md#3-建立-access) | **使用者**（在 dashboard 操作） | 把 setup.md 第 3 節交給使用者，先把 `<worker>` 和 email 換成實際值。請使用者回報 **team domain** 和 **AUD Tag**（不是秘密，可以貼）；Client ID 和 Secret **不要貼到對話裡**。也提醒使用者做第 3 節的第 4 項（替 `owner` 開 MFA），並確認 `host-agents` 沒有設 MFA。 |
 | [4. 設定 Worker](setup.md#4-設定-worker) | agent | 先問每台 Mac 的主機 ID。已經有 `AGENT_TOKENS` 時不要重新產生，改走「[新增一台電腦](setup.md#新增一台電腦)」。完成後告訴使用者把 `agent-tokens.json` 存進密碼管理器。 |
 | [5. 檢查保護](setup.md#5-檢查保護) | 建 header 檔：**使用者**；跑檢查：agent | 建 `access-headers.txt` 那段請使用者在自己的終端機視窗執行（不是 `!`）。之後 agent 只用 `ls -l` 確認檔案存在、權限 600，再跑 A、B、C。**B 不是 `403` 就停下回報。** |
 | [6. 安裝 agent](setup.md#6-在每台電腦安裝-agent) | 部署機：agent；其他 Mac：**使用者** | 見下面「第 6 步怎麼分工」。 |

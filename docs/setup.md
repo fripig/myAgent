@@ -70,6 +70,18 @@ npm run deploy
      - `host-agents`：Action = **Service Auth**，Include → Service Token = 上一步建立的那組。這條給 agent 用。
    - 存檔後，到應用程式的 Overview 記下 **Application Audience (AUD) Tag**。
 3. 記下你的 team domain：`<team>.cloudflareaccess.com`，在 Zero Trust 的 Settings 裡可以看到。
+4. **（強烈建議）替 `owner` 開啟二階段驗證（MFA）**
+
+   只用 One-time PIN 的話，能收你 email 的人就能登入。能登入的人可以在你的電腦上啟動 Claude、送 prompt（見 README 的「[風險](../README.md#風險)」）。所以建議再加一道第二因素：
+
+   1. **Access controls → Access settings → Allow multi-factor authentication (MFA)**：勾選要允許的方式，例如 **Authenticator application**（TOTP，Google Authenticator 等）、**Biometrics**（Touch ID／Face ID／Passkey）、**Security key**，並設定 **Authentication duration**（例如 24 小時）。
+      - 不用勾 **Apply global MFA settings by default**，那會套用到帳號裡所有 Access 應用程式。
+   2. **Access controls → Policies** → 編輯 `owner` → **Multi-factor authentication (MFA)** 選 **Custom MFA settings**，選好方式和時長後存檔。
+   3. 用瀏覽器打開 `https://<worker>/`，登入後依提示註冊驗證器（也可以直接開 `https://<team>.cloudflareaccess.com/AddMfaDevice`）。
+
+   `host-agents` 不要設 MFA：service token 沒辦法做第二階段驗證。改完後如果 agent 連不上，先檢查是不是改到這條。
+
+   官方說明：[Independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/)、[Enforce MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/mfa-requirements/)。
 
 ## 4. 設定 Worker
 

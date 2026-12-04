@@ -126,7 +126,7 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 
 **整個 Worker 網址都在一個 Cloudflare Access 應用程式後面**，有兩條規則：
 
-- `owner`：只允許你自己的 email 登入，給瀏覽器用。
+- `owner`：只允許你自己的 email 登入，給瀏覽器用。**建議再開二階段驗證（MFA）**，步驟見 [setup.md 第 3 步](docs/setup.md#3-建立-access)。
 - `host-agents`：一組 service token，給你各台電腦的 agent 用。
 
 **Worker 本身也會驗 Access JWT**（team domain 的金鑰、應用程式 AUD、有效期）：
