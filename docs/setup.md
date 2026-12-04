@@ -2,6 +2,8 @@
 
 這個專案沒有共用的服務。每個人都 clone 一份，部署到**自己的** Cloudflare 帳號，用**自己的** Cloudflare Access 保護，agent 也只連自己的 Worker。不要把你的網址、service token 或 host token 給別人用；要給別人用，請他照這份文件部署他自己的一份。
 
+想讓 AI agent（例如 Claude Code）代你部署，請它讀 [`agent-deploy.md`](agent-deploy.md)。
+
 整個流程大約 20–30 分鐘：
 
 1. 準備工具
