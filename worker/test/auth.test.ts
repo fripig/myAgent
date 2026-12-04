@@ -36,6 +36,30 @@ describe("Browser access requires a valid Cloudflare Access identity", () => {
   });
 });
 
+describe("The dashboard socket accepts only its own origin", () => {
+  for (const [label, origin] of [
+    ["another site", "https://evil.example"],
+    ["a sibling subdomain", "https://x.hub.test"],
+    ["the same host over http", "http://hub.test"],
+    ["an opaque origin", "null"],
+    ["no Origin header", undefined],
+  ] as const) {
+    it(`Valid Access JWT but ${label}: 403, no socket`, async () => {
+      const headers: Record<string, string> = { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await makeJwt() };
+      if (origin !== undefined) headers.Origin = origin;
+      const res = await SELF.fetch("https://hub.test/ws", { headers });
+      expect(res.status).toBe(403);
+      expect(res.webSocket).toBeNull();
+    });
+  }
+
+  it("the agent path does not require an Origin", async () => {
+    const agent = await connectAgent("bbb");
+    expect(agent.ws.readyState).toBe(WebSocket.OPEN);
+    agent.ws.close();
+  });
+});
+
 describe("Service token is limited to the agent path", () => {
   // An Access service-token JWT carries common_name and no email claim.
   const serviceJwt = () => makeJwt({ email: undefined, common_name: "abc.access" });

@@ -54,6 +54,9 @@ export default {
 
     if (pathname === "/ws") {
       if (!isUpgrade(req)) return new Response("Upgrade Required", { status: 426 });
+      // Cross-site WebSocket hijacking: another page in the signed-in browser could open this socket
+      // carrying the Access cookie. Only the dashboard's own origin may connect; a missing Origin is refused too.
+      if (req.headers.get("Origin") !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
       return hub(env).fetch("https://hub/ui", { headers: { Upgrade: "websocket" } });
     }
 

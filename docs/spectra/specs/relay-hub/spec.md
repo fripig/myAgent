@@ -8,7 +8,7 @@ The relay hub is the Cloudflare Worker and Durable Object that authenticates the
 
 ### Requirement: Browser access requires a valid Cloudflare Access identity
 
-The Worker SHALL reject every request that lacks a `Cf-Access-Jwt-Assertion` JWT that verifies against the configured Access team domain keys and application audience, responding with HTTP 403. For every path other than `/agent` (the dashboard files and `/ws`), the verified JWT SHALL also carry a non-empty string `email` claim, so that only a signed-in person reaches the dashboard; a JWT issued for an Access service token, which has no `email` claim, SHALL be answered with HTTP 403 there. On `/agent` a service-token JWT is accepted. The check SHALL be skipped only when the `DEV_SKIP_ACCESS` variable equals `1`.
+The Worker SHALL reject every request that lacks a `Cf-Access-Jwt-Assertion` JWT that verifies against the configured Access team domain keys and application audience, responding with HTTP 403. For every path other than `/agent` (the dashboard files and `/ws`), the verified JWT SHALL also carry a non-empty string `email` claim, so that only a signed-in person reaches the dashboard; a JWT issued for an Access service token, which has no `email` claim, SHALL be answered with HTTP 403 there. On `/agent` a service-token JWT is accepted. The Access check SHALL be skipped only when the `DEV_SKIP_ACCESS` variable equals `1`. A WebSocket upgrade to `/ws` SHALL additionally carry an `Origin` header equal to the request URL's own origin (scheme, host and port); a different or missing `Origin` SHALL be answered with HTTP 403 without reaching the hub, so that another page in the signed-in browser cannot open the socket with the Access cookie. `/agent` has no `Origin` requirement.
 
 #### Scenario: Request without Access JWT
 
@@ -17,8 +17,13 @@ The Worker SHALL reject every request that lacks a `Cf-Access-Jwt-Assertion` JWT
 
 #### Scenario: Request with valid Access JWT
 
-- **WHEN** a WebSocket upgrade request to `/ws` carries a JWT signed by the configured team domain with the configured audience
+- **WHEN** a WebSocket upgrade request to `/ws` carries a JWT signed by the configured team domain with the configured audience, and an `Origin` equal to the request URL's origin
 - **THEN** the Worker forwards it to the hub, which accepts the socket tagged `ui`
+
+#### Scenario: Dashboard socket from another origin
+
+- **WHEN** a WebSocket upgrade to `https://hub.test/ws` carries a valid JWT with an `email` claim and `Origin` `https://evil.example`, `https://x.hub.test`, `http://hub.test`, `null`, or no `Origin` header
+- **THEN** the Worker responds with HTTP 403 and does not reach the hub Durable Object
 
 #### Scenario: Service token cannot open the dashboard
 

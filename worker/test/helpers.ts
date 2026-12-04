@@ -79,7 +79,7 @@ function wrap(ws: WebSocket): Client {
 
 export async function connectUi(): Promise<Client> {
   const res = await SELF.fetch("https://hub.test/ws", {
-    headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await makeJwt() },
+    headers: { Upgrade: "websocket", Origin: "https://hub.test", "Cf-Access-Jwt-Assertion": await makeJwt() },
   });
   if (res.status !== 101 || !res.webSocket) throw new Error(`ui connect ${res.status}`);
   return wrap(res.webSocket);
