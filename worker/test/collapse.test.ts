@@ -132,3 +132,11 @@ test("Collapsed groups survive a round trip and the search text is not stored", 
   assert.ok(!text.includes("news\""));
   assert.deepEqual(parsePrefs(text).collapsed, ["host:macmini", "workspace:newssite"]);
 });
+
+test("the folded '?' status group (empty status, e.g. tagged Codex rows) survives a reload", () => {
+  const folded = toggleCollapsed({ ...DEFAULT_OPTIONS, groupBy: "status" }, collapseKey("status", ""));
+  assert.deepEqual(folded.collapsed, ["status:"]);
+  assert.deepEqual(parsePrefs(serializePrefs(folded)).collapsed, ["status:"]);
+  // Empty host and workspace keys stay invalid.
+  assert.deepEqual(parsePrefs(JSON.stringify({ v: 1, collapsed: ["host:", "workspace:", "status:"] })).collapsed, ["status:"]);
+});

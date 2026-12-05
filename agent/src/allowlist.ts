@@ -7,6 +7,7 @@ import { isLocal, toTerminal } from "./terminals.ts";
 import type { TermWatcher } from "./watch.ts";
 import { listSpectra, readSpectraDoc, SpectraFailure } from "./spectra.ts";
 import { IssuesFailure, isAllowedIssue, issuePrompt, listIssues, providerOf, type FileReader, type Tool } from "./issues.ts";
+import { parseLaunchers, taggedIds, type Launcher, type LauncherSet } from "./launchers.ts";
 
 /** What `issues`, `spectra` and `spectra-doc` need: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
 export interface IssueDeps {
@@ -47,6 +48,40 @@ export function siblingDir(rec: HcTerminalRecord): string | undefined {
   return typeof rec.cwd === "string" && rec.cwd !== "" ? rec.cwd : undefined;
 }
 
+const BUILTIN_LAUNCHERS = parseLaunchers({});
+
+/**
+ * Live local terminals tagged `csr.launcher=<id>` for a configured non-Claude launcher, by address.
+ * Runs one `hc ls --label` per tagged launcher, and none for a Claude-only config.
+ */
+export async function taggedTerminals(hc: Hc, launchers: LauncherSet): Promise<Map<string, string>> {
+  const ids = taggedIds(launchers);
+  // The queries are independent: run them together, then merge in config order.
+  const lists = await Promise.all(ids.map((id) => hc.lsTagged(id)));
+  const out = new Map<string, string>();
+  ids.forEach((id, i) => {
+    for (const r of lists[i]!) {
+      if (typeof r.address === "string" && isLocal(r.address) && r.state === "live" && !out.has(r.address)) out.set(r.address, id);
+    }
+  });
+  return out;
+}
+
+/**
+ * The launcher a `create` runs: the named one, else the default — or, for an issue, the built-in
+ * Claude Code, since only Claude takes the issue prompt. Undefined means `launcher_not_allowed`.
+ */
+export function resolveLauncher(set: LauncherSet, id: unknown, withIssue: boolean): Launcher | undefined {
+  if (id === undefined) {
+    if (withIssue) return BUILTIN_LAUNCHERS.launchers[0];
+    return set.launchers.find((l) => l.id === set.defaultLauncher);
+  }
+  if (typeof id !== "string") return undefined;
+  const found = set.launchers.find((l) => l.id === id);
+  if (!found || (withIssue && !found.claude)) return undefined;
+  return found;
+}
+
 function fail(cmd: CmdFrame, error: ErrorCode, detail?: string): ResultFrame {
   const r: ResultFrame = { type: "result", id: cmd.id, ok: false, error };
   if (cmd.origin !== undefined) r.origin = cmd.origin;
@@ -61,7 +96,13 @@ function ok(cmd: CmdFrame, data: unknown): ResultFrame {
 }
 
 /** Run one command. Returns null for a frame too malformed to answer (no string `id`). */
-export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, issues?: IssueDeps): Promise<ResultFrame | null> {
+export async function handleCmd(
+  cmd: CmdFrame,
+  hc: Hc,
+  watcher?: TermWatcher,
+  issues?: IssueDeps,
+  launchers: LauncherSet = BUILTIN_LAUNCHERS,
+): Promise<ResultFrame | null> {
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
   if ((cmd.action === "watch" || cmd.action === "unwatch" || cmd.action === "mouse") && !watcher) return fail(cmd, "action_not_allowed");
@@ -92,7 +133,12 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, is
     // Re-resolve the target now; never trust the dashboard's copy of the list.
     const all = await hc.ls();
     const record = all.find((r) => r.address === target);
-    if (!record || record.agent !== "claude-code" || record.state !== "live") return fail(cmd, "target_not_allowed");
+    if (!record || record.state !== "live") return fail(cmd, "target_not_allowed");
+    // A Claude Code terminal, or one a configured non-Claude launcher tagged when it started it.
+    // Fetched once per command, and only when something needs it (Claude-only configs never do).
+    let tags: Map<string, string> | undefined;
+    const tagged = async () => (tags ??= await taggedTerminals(hc, launchers));
+    if (record.agent !== "claude-code" && !(await tagged()).has(target)) return fail(cmd, "target_not_allowed");
 
     switch (cmd.action) {
       case "read":
@@ -107,15 +153,18 @@ export async function handleCmd(cmd: CmdFrame, hc: Hc, watcher?: TermWatcher, is
         if (cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
         if (cmd.issue !== undefined && !isAllowedIssue(cmd.issue)) return fail(cmd, "text_not_allowed");
         if (cmd.issue !== undefined && !issues) return fail(cmd, "action_not_allowed");
-        const live = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
-        if (live.length >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
+        const launcher = resolveLauncher(launchers, cmd.launcher, cmd.issue !== undefined);
+        if (!launcher) return fail(cmd, "launcher_not_allowed");
+        const claudes = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
+        const live = claudes.length + [...(await tagged()).keys()].filter((a) => !claudes.some((r) => r.address === a)).length;
+        if (live >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
         const sibling = await hc.get(target);
         const dir = siblingDir(sibling);
         if (!dir) return fail(cmd, "hc_failed", "no working directory for target");
         const labels = sibling.labels as Record<string, unknown> | undefined;
         const space = typeof labels?.["herdr.space"] === "string" && labels["herdr.space"] !== "" ? (labels["herdr.space"] as string) : undefined;
         const prompt = cmd.issue === undefined ? undefined : issuePrompt(await providerOf(dir, issues!.tool), cmd.issue);
-        return ok(cmd, await hc.create(dir, cmd.text, space, prompt));
+        return ok(cmd, await hc.create(dir, cmd.text, space, prompt, launcher));
       }
       case "close":
         await hc.close(target);

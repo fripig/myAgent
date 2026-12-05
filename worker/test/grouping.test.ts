@@ -81,3 +81,38 @@ test("Errors and offline state are visible: a host is offline until its agent fr
 test("Socket reconnect from the page: retry delays 1, 2, 4, 8, 16 s then 30 s", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 10].map(reconnectDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
 });
+
+test("Tagged Codex session listed", () => {
+  const m = emptyModel();
+  applyFrame(m, {
+    type: "snapshot",
+    host: "macbook",
+    at: 1,
+    launchers: [
+      { id: "claude", label: "Claude Code" },
+      { id: "codex", label: "Codex" },
+    ],
+    defaultLauncher: "claude",
+    terminals: [
+      term({ address: "t70", agent: "", status: "", launcher: "codex", name: "refactor" }),
+      term({ address: "t2", agent: "zsh" }),
+    ],
+  });
+  const rows = view(m, byHost).groups.flatMap((g) => g.rows);
+  assert.deepEqual(
+    rows.map((r) => [r.address, r.label, r.status, r.launcherLabel]),
+    [["t70", "refactor", "", "Codex"]],
+  );
+});
+
+test("A tagged row whose launcher the snapshot does not list shows the id", () => {
+  const m = emptyModel();
+  applyFrame(m, { type: "snapshot", host: "macbook", at: 1, terminals: [term({ address: "t71", agent: "", launcher: "gemini" })] });
+  assert.equal(view(m, byHost).groups[0]!.rows[0]!.launcherLabel, "gemini");
+});
+
+test("Claude rows carry no launcher label", () => {
+  const m = emptyModel();
+  applyFrame(m, { type: "snapshot", host: "macbook", at: 1, terminals: [term({ address: "t4w" })] });
+  assert.equal(view(m, byHost).groups[0]!.rows[0]!.launcherLabel, undefined);
+});

@@ -98,3 +98,17 @@ test("Example: session name", () => {
   assert.equal([...long].length, 64);
   assert.equal(issueSessionName(1, "b".repeat(61)), `#1 ${"b".repeat(61)}`);
 });
+
+test("a tagged session that mentions the issue is linked", () => {
+  const m = emptyModel();
+  applyFrame(m, {
+    type: "snapshot",
+    host: "macbook",
+    at: 1,
+    terminals: [term({ address: "t70", agent: "", launcher: "codex", cwd: "/Users/x/git/myAgent", name: "#12 codex 試做", status: "" })],
+  });
+  assert.deepEqual(
+    sessionsForIssue(m, "macbook", "/Users/x/git/myAgent", 12).map((s) => s.address),
+    ["t70"],
+  );
+});

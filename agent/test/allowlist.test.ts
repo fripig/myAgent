@@ -8,6 +8,7 @@ import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import { HcFailure } from "../src/hc.ts";
 import type { CmdFrame, SpectraData } from "../../shared/protocol.ts";
 import { createTool, type FileReader, type ProcessRunner } from "../src/issues.ts";
+import { parseLaunchers } from "../src/launchers.ts";
 
 // Real `hc ls --json` captured while t4x waited for a Bash approval (task 1.1):
 // t2 = zsh (local), t4x = claude-code live blocked (local), macmini/t1 = claude-code over the machine link.
@@ -20,6 +21,10 @@ function fakeHc(overrides: Partial<Hc> = {}) {
     ls: async () => {
       calls.push("ls");
       return lsFixture;
+    },
+    lsTagged: async (id) => {
+      calls.push(`ls ${id}`);
+      return [];
     },
     get: async (t) => {
       calls.push(`get ${t}`);
@@ -615,4 +620,171 @@ test("spectra-doc reports a refused reference as spectra_failed without running 
   const r = await handleCmd(cmd({ action: "spectra-doc", target: "t4x", text: "active/../../x.md" }), hc, undefined, deps);
   assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "spectra_failed", detail: "bad document reference", origin: "o1" });
   assert.deepEqual(started, []);
+});
+
+// ---------- tagged (non-Claude) launchers ----------
+
+const CODEX_SET = parseLaunchers({
+  launchers: [
+    { id: "claude", label: "Claude Code", argv: ["claude"] },
+    { id: "codex", label: "Codex", argv: ["codex"] },
+  ],
+});
+
+function taggedHc(rows: HcTerminalRecord[], tagged: Record<string, string[]>) {
+  const made = fakeHc();
+  made.hc.ls = async () => {
+    made.calls.push("ls");
+    return [...lsFixture, ...rows];
+  };
+  made.hc.lsTagged = async (id) => {
+    made.calls.push(`ls ${id}`);
+    return (tagged[id] ?? []).map((a) => rows.find((r) => r.address === a)!);
+  };
+  return made;
+}
+
+test("Tagged Codex terminal allowed", async () => {
+  const { hc, calls } = taggedHc([{ address: "t70", agent: null as unknown as string, state: "live" }], { codex: ["t70"] });
+  const r = await handleCmd(cmd({ action: "send", target: "t70", text: "hi" }), hc, undefined, undefined, CODEX_SET);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(calls, ["ls", "ls codex", "send t70 hi"]);
+});
+
+test("Tag of an unconfigured launcher refused", async () => {
+  // t71 carries csr.launcher=gemini, but only codex is configured, so no filtered list names it.
+  const { hc, calls } = taggedHc([{ address: "t71", agent: null as unknown as string, state: "live" }], {});
+  const r = await handleCmd(cmd({ action: "read", target: "t71" }), hc, undefined, undefined, CODEX_SET);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls", "ls codex"]);
+});
+
+test("A finished tagged terminal is refused", async () => {
+  const { hc } = taggedHc([{ address: "t72", agent: null as unknown as string, state: "finished" }], { codex: ["t72"] });
+  const r = await handleCmd(cmd({ action: "read", target: "t72" }), hc, undefined, undefined, CODEX_SET);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+});
+
+test("Shell terminal still refused with a tagged launcher configured", async () => {
+  const { hc, calls } = taggedHc([], {});
+  const r = await handleCmd(cmd({ action: "send", target: "t2", text: "ls" }), hc, undefined, undefined, CODEX_SET);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.equal(calls.filter((c) => c.startsWith("send")).length, 0);
+});
+
+test("Built-in launchers: a claude-code target needs no labelled ls", async () => {
+  const { hc, calls } = fakeHc();
+  await handleCmd(cmd({ action: "read", target: "t4x" }), hc, undefined, undefined, parseLaunchers({}));
+  assert.deepEqual(calls, ["ls", "read t4x"]);
+});
+
+test("close works on a tagged terminal", async () => {
+  const { hc, calls } = taggedHc([{ address: "t70", agent: null as unknown as string, state: "live" }], { codex: ["t70"] });
+  const r = await handleCmd(cmd({ action: "close", target: "t70" }), hc, undefined, undefined, CODEX_SET);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(calls.at(-1), "close t70");
+});
+
+// ---------- create with a launcher ----------
+
+function capturingSibling(rec: Partial<HcTerminalRecord>, set = CODEX_SET, extra: HcTerminalRecord[] = [], tagged: Record<string, string[]> = {}) {
+  const f = taggedHc(extra, tagged);
+  f.hc.get = async (t) => {
+    f.calls.push(`get ${t}`);
+    return { address: t, ...rec } as HcTerminalRecord;
+  };
+  const created: { cwd: string; name?: string; space?: string; prompt?: string; launcher?: string; argv?: string[] }[] = [];
+  f.hc.create = async (cwd, name, space, prompt, launcher) => {
+    created.push({ cwd, name, space, prompt, launcher: launcher?.id, argv: launcher?.argv });
+    return { address: "t70" };
+  };
+  return { ...f, created, run: (c: Partial<CmdFrame>, deps?: Parameters<typeof handleCmd>[3]) => handleCmd(cmd({ action: "create", target: "t4x", ...c }), f.hc, undefined, deps, set) };
+}
+
+const MYAGENT = { foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent" }, labels: { "herdr.space": "spd42" } };
+
+test("Codex session created", async () => {
+  const s = capturingSibling(MYAGENT);
+  const r = await s.run({ text: "refactor", launcher: "codex" });
+  assert.deepEqual(r, { type: "result", id: "x", ok: true, data: { address: "t70" }, origin: "o1" });
+  assert.deepEqual(s.created, [{ cwd: "/Users/x/git/myAgent", name: "refactor", space: "spd42", prompt: undefined, launcher: "codex", argv: ["codex"] }]);
+});
+
+test("Claude launcher with arguments", async () => {
+  const set = parseLaunchers({ launchers: [{ id: "claude-opus", label: "Claude Opus", argv: ["claude", "--model", "opus"] }] });
+  const s = capturingSibling(MYAGENT, set);
+  await s.run({ text: "x", launcher: "claude-opus" });
+  assert.deepEqual(s.created.map((c) => [c.launcher, c.argv]), [["claude-opus", ["claude", "--model", "opus"]]]);
+});
+
+test("Default launcher used", async () => {
+  const set = parseLaunchers({ launchers: [{ id: "claude", label: "Claude Code", argv: ["claude"] }, { id: "codex", label: "Codex", argv: ["codex"] }], defaultLauncher: "codex" });
+  const s = capturingSibling(MYAGENT, set);
+  await s.run({});
+  assert.deepEqual(s.created.map((c) => c.launcher), ["codex"]);
+});
+
+test("Unknown launcher refused", async () => {
+  for (const launcher of ["bash", ["codex"], 1] as unknown[]) {
+    const s = capturingSibling(MYAGENT);
+    const r = await s.run({ launcher: launcher as string });
+    assert.equal(r && !r.ok && r.error, "launcher_not_allowed");
+    assert.equal(s.calls.filter((c) => c.startsWith("get")).length, 0);
+    assert.deepEqual(s.created, []);
+  }
+});
+
+test("Issue with a tagged launcher refused", async () => {
+  const s = capturingSibling(MYAGENT);
+  const { deps, started } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  const r = await s.run({ issue: 12, launcher: "codex" }, deps);
+  assert.equal(r && !r.ok && r.error, "launcher_not_allowed");
+  assert.deepEqual(s.created, []);
+  assert.deepEqual(started, []);
+});
+
+test("Issue without launcher uses Claude", async () => {
+  const set = parseLaunchers({ launchers: [{ id: "codex", label: "Codex", argv: ["codex"] }], defaultLauncher: "codex" });
+  const s = capturingSibling(MYAGENT, set);
+  const { deps } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  const r = await s.run({ issue: 12 }, deps);
+  assert.equal(r?.ok, true);
+  assert.equal(s.created.length, 1);
+  assert.equal(s.created[0]!.launcher, "claude");
+  assert.deepEqual(s.created[0]!.argv, ["claude"]);
+  assert.equal(s.created[0]!.prompt, GITHUB_PROMPT_12);
+});
+
+test("Issue with an explicit Claude launcher keeps the prompt", async () => {
+  const s = capturingSibling(MYAGENT);
+  const { deps } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  await s.run({ issue: 12, launcher: "claude" }, deps);
+  assert.equal(s.created[0]!.prompt, GITHUB_PROMPT_12);
+});
+
+test("Cap reached counts tagged terminals", async () => {
+  const claudes: HcTerminalRecord[] = Array.from({ length: 38 }, (_, i) => ({ address: `t${(i + 100).toString(36)}`, agent: "claude-code", state: "live" }));
+  const codexes: HcTerminalRecord[] = [
+    { address: "tc1", agent: null as unknown as string, state: "live" },
+    { address: "tc2", agent: null as unknown as string, state: "live" },
+  ];
+  const f = fakeHc({ get: getWith({ cwd: "/a" }) });
+  f.hc.ls = async () => [...claudes, ...codexes];
+  f.hc.lsTagged = async (id) => (id === "codex" ? codexes : []);
+  const r = await handleCmd(cmd({ action: "create", target: claudes[0]!.address }), f.hc, undefined, undefined, CODEX_SET);
+  assert.equal(r && !r.ok && r.error, "session_limit");
+  // 39 allowed terminals leave room for one more.
+  f.hc.ls = async () => [...claudes, codexes[0]!];
+  f.hc.lsTagged = async (id) => (id === "codex" ? [codexes[0]!] : []);
+  const r2 = await handleCmd(cmd({ action: "create", target: claudes[0]!.address }), f.hc, undefined, undefined, CODEX_SET);
+  assert.equal(r2?.ok, true);
+});
+
+test("Issue with a Claude launcher that has arguments keeps them and the prompt", async () => {
+  const set = parseLaunchers({ launchers: [{ id: "claude-opus", label: "Claude Opus", argv: ["claude", "--model", "opus"] }] });
+  const s = capturingSibling(MYAGENT, set);
+  const { deps } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  const r = await s.run({ issue: 12, launcher: "claude-opus", text: "#12 x" }, deps);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(s.created.map((c) => [c.launcher, c.argv, c.name, c.prompt]), [["claude-opus", ["claude", "--model", "opus"], "#12 x", GITHUB_PROMPT_12]]);
 });

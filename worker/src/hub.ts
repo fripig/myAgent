@@ -103,6 +103,8 @@ export class Hub extends DurableObject<Env> {
       if (cmd.mouse !== undefined) out.mouse = cmd.mouse;
       // The agent re-checks the range; the hub only keeps non-numbers from reaching it.
       if (typeof cmd.issue === "number") out.issue = cmd.issue;
+      // Only an id: the agent maps it to a program from its own config, or refuses it.
+      if (typeof cmd.launcher === "string") out.launcher = cmd.launcher;
       agent.send(JSON.stringify(out));
       return;
     }
@@ -125,6 +127,8 @@ export class Hub extends DurableObject<Env> {
       const snap = frame as SnapshotFrame;
       if (!Array.isArray(snap.terminals)) return;
       const stored: SnapshotFrame = { type: "snapshot", host, terminals: snap.terminals, at: Number(snap.at) || Date.now() };
+      if (Array.isArray(snap.launchers)) stored.launchers = snap.launchers;
+      if (typeof snap.defaultLauncher === "string") stored.defaultLauncher = snap.defaultLauncher;
       await this.ctx.storage.put(SNAP_PREFIX + host, stored);
       this.broadcast(stored);
     } else if (frame.type === "status") {

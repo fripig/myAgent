@@ -1,7 +1,7 @@
 // Issue view logic, kept free of the DOM so it can be tested with `node --test`.
 
 import { LIMITS, NO_STATUS, terminalLabel, type IssueBoard, type IssueItem, type IssuesData } from "../../../shared/protocol.ts";
-import type { Model } from "./model.ts";
+import { isListed, type Model } from "./model.ts";
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 
@@ -76,13 +76,13 @@ export interface IssueSession {
   status: string;
 }
 
-/** Claude Code sessions on `host` inside `root` whose name, Herdr name or cwd mentions issue `id`. */
+/** Listed sessions (Claude Code or tagged) on `host` inside `root` whose name, Herdr name or cwd mentions issue `id`. */
 export function sessionsForIssue(m: Model, host: string, root: string, id: number): IssueSession[] {
   const h = m.hosts.get(host);
   if (!h) return [];
   const out: IssueSession[] = [];
   for (const t of h.terminals.values()) {
-    if (t.agent !== "claude-code") continue;
+    if (!isListed(t)) continue;
     const cwd = t.cwd ?? "";
     if (cwd !== root && !cwd.startsWith(`${root}/`)) continue;
     if (![t.name, t.where, cwd].some((s) => typeof s === "string" && mentionedIssues(s).includes(id))) continue;

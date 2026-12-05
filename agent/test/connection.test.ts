@@ -7,6 +7,7 @@ import { Agent, type EventsProcess, type WsLike } from "../src/agent.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import type { Attacher, AttachHandlers } from "../src/attach.ts";
 import type { StatusFrame } from "../../shared/protocol.ts";
+import { parseLaunchers, type LauncherSet } from "../src/launchers.ts";
 
 class FakeClock implements Clock {
   t = 0;
@@ -438,4 +439,92 @@ test("Periodic snapshots: an unchanged snapshot is not re-sent; a change, a stat
   await flush();
   assert.equal(snaps(1), 1, "a new connection gets the snapshot again");
   agent.stop();
+});
+
+// ---------- launch options in snapshots ----------
+
+async function firstSnapshot(hc: Hc, launchers?: LauncherSet) {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    launchers,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    attacher: noAttacher,
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  agent.stop();
+  return sent;
+}
+
+test("Snapshot advertises launchers and tags terminals", async () => {
+  const set = parseLaunchers({
+    launchers: [
+      { id: "claude", label: "Claude Code", argv: ["claude"] },
+      { id: "codex", label: "Codex", argv: ["codex"] },
+    ],
+    defaultLauncher: "codex",
+  });
+  const t70 = { address: "t70", agent: null, cwd: "/a", state: "live", status: null, turn: 0 };
+  const hc = {
+    ls: async () => [...lsFixture, t70],
+    lsTagged: async (id: string) => (id === "codex" ? [t70] : []),
+    get: async (t: string) => (t === "t70" ? { ...t70, labels: { "csr.launcher": "codex", "csr.name": "refactor" } } : { address: t }),
+  } as unknown as Hc;
+  const sent = await firstSnapshot(hc, set);
+  const snap = sent.find((f) => f.type === "snapshot")!;
+  assert.deepEqual(snap.launchers, [
+    { id: "claude", label: "Claude Code" },
+    { id: "codex", label: "Codex" },
+  ]);
+  assert.equal(snap.defaultLauncher, "codex");
+  const row = (snap.terminals as Record<string, unknown>[]).find((t) => t.address === "t70")!;
+  assert.equal(row.launcher, "codex");
+  assert.equal(row.name, "refactor");
+  assert.equal(row.agent, "");
+  assert.equal(row.status, "");
+  // Claude rows carry no launcher.
+  assert.ok((snap.terminals as Record<string, unknown>[]).filter((t) => t.agent === "claude-code").every((t) => t.launcher === undefined));
+  assert.ok(!JSON.stringify(sent).includes('["codex"]'), "argv never leaves the host");
+});
+
+test("Built-in config makes no label queries", async () => {
+  let tagged = 0;
+  const hc = {
+    ls: async () => lsFixture,
+    lsTagged: async () => {
+      tagged++;
+      return [];
+    },
+    get: async (t: string) => ({ address: t }),
+  } as unknown as Hc;
+  const sent = await firstSnapshot(hc);
+  const snap = sent.find((f) => f.type === "snapshot")!;
+  assert.equal(tagged, 0);
+  assert.deepEqual(snap.launchers, [{ id: "claude", label: "Claude Code" }]);
+  assert.equal(snap.defaultLauncher, "claude");
+});
+
+test("a status event keeps the launcher of a tagged terminal", () => {
+  const frames: StatusFrame[] = [];
+  const clock = new FakeClock();
+  const tracker = new StatusTracker((f) => frames.push(f), () => {}, clock);
+  tracker.setSnapshot([{ address: "t70", agent: "", state: "live", launcher: "codex", name: "refactor" }]);
+  clock.advance(1000);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t70", data: { status: { state: "working" } } } }));
+  assert.equal(frames.at(-1)?.terminal.launcher, "codex");
+  assert.equal(frames.at(-1)?.terminal.name, "refactor");
 });

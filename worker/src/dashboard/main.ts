@@ -84,6 +84,8 @@ import {
   groupSummary,
   toggleCollapsed,
   createHostsFor,
+  createParams,
+  launcherChoices,
   emptyModel,
   filtersActive,
   findRow,
@@ -95,6 +97,7 @@ import {
   view,
   watchPlan,
   type Feedback,
+  type Group,
   type GroupBy,
   type ListOptions,
   type TermState,
@@ -222,7 +225,7 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   top.append(label, pill);
   const sub = document.createElement("div");
   sub.className = "sub";
-  sub.textContent = [showHost ? r.host : "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
+  sub.textContent = [showHost ? r.host : "", r.launcherLabel ?? "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
   b.append(top, sub);
   b.onclick = () => select(r.host, r.address);
   li.append(b);
@@ -874,6 +877,36 @@ function syncCreateHosts() {
   }
   $("create-host-wrap").hidden = hosts.length < 2;
   $<HTMLButtonElement>("create-submit").disabled = createBusy || hosts.length === 0;
+  syncCreateLaunchers(g ? creatingHost(g) : undefined);
+}
+
+/** The host the form would create on now: the host select when it is shown, else the only host. */
+function creatingHost(g: Group): string | undefined {
+  const hosts = createHostsFor(g);
+  return hosts.length > 1 ? $<HTMLSelectElement>("create-host").value : hosts[0];
+}
+
+/** Host whose launch options the agent select shows; a different host rebuilds it with that host's default. */
+let launcherSelectHost: string | undefined;
+let launcherSelectKey = "";
+
+function syncCreateLaunchers(host: string | undefined) {
+  const choice = host ? launcherChoices(model, host) : null;
+  const select = $<HTMLSelectElement>("create-launcher");
+  $("create-launcher-wrap").hidden = choice === null;
+  if (!choice) {
+    launcherSelectHost = undefined;
+    launcherSelectKey = "";
+    select.replaceChildren();
+    return;
+  }
+  const key = choice.options.map((o) => `${o.id}\t${o.label}`).join("\n");
+  if (host === launcherSelectHost && key === launcherSelectKey) return; // keep the owner's pick
+  const keep = host === launcherSelectHost ? select.value : undefined;
+  select.replaceChildren(...choice.options.map((o) => new Option(o.label, o.id)));
+  select.value = keep !== undefined && choice.options.some((o) => o.id === keep) ? keep : choice.selected;
+  launcherSelectHost = host;
+  launcherSelectKey = key;
 }
 
 function openCreate(key: string) {
@@ -883,6 +916,7 @@ function openCreate(key: string) {
   $<HTMLInputElement>("create-name").value = "";
   setCreateStatus("none");
   $("create-form").hidden = false;
+  launcherSelectHost = undefined;
   syncCreateHosts();
   $<HTMLInputElement>("create-name").focus();
 }
@@ -895,18 +929,18 @@ function closeCreate() {
 
 async function submitCreate() {
   const g = creatingGroup();
-  const hosts = g ? createHostsFor(g) : [];
-  const host = hosts.length > 1 ? $<HTMLSelectElement>("create-host").value : hosts[0];
+  const host = g ? creatingHost(g) : undefined;
   const sibling = g && host ? siblingFor(g, host) : undefined;
   if (!host || !sibling) {
     setCreateStatus("error", "target_not_allowed");
     return;
   }
-  const name = $<HTMLInputElement>("create-name").value.trim();
+  const launcher = $("create-launcher-wrap").hidden ? undefined : $<HTMLSelectElement>("create-launcher").value;
+  const params = createParams(sibling.address, $<HTMLInputElement>("create-name").value, launcher);
   createBusy = true;
   syncCreateHosts();
   setCreateStatus("pending", "建立中…");
-  const r = await cmd(host, "create", name ? { target: sibling.address, text: name } : { target: sibling.address });
+  const r = await cmd(host, "create", params);
   createBusy = false;
   const fb = createFeedback(r);
   const next = afterCreate(r);
@@ -946,6 +980,10 @@ function wireCreateAndClose() {
     if (!createBusy) void submitCreate();
   };
   $("create-cancel").onclick = () => closeCreate();
+  $("create-host").onchange = () => {
+    const g = creatingGroup();
+    syncCreateLaunchers(g ? creatingHost(g) : undefined);
+  };
   // Close needs two taps within 3 s, like interrupt.
   const close = $<HTMLButtonElement>("close");
   let armedAt: number | null = null;

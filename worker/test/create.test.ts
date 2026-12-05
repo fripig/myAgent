@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createFeedback, createHostsFor, emptyModel, siblingFor, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createFeedback, createHostsFor, createParams, emptyModel, launcherChoices, siblingFor, view } from "../src/dashboard/model.ts";
 import type { Terminal } from "../../shared/protocol.ts";
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
@@ -91,4 +91,54 @@ test("create success closes the form and selects the new address", () => {
 test("Close refused: target_not_allowed does not deselect", () => {
   assert.deepEqual(afterClose({ type: "result", id: "1", ok: false, error: "target_not_allowed" }), { deselect: false });
   assert.deepEqual(afterClose({ type: "result", id: "1", ok: true, data: { closed: "t4c" } }), { deselect: true });
+});
+
+// ---------- agent select ----------
+
+const TWO = [
+  { id: "claude", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+];
+
+function withLaunchers(m: ReturnType<typeof model>, host: string, launchers: { id: string; label: string }[], defaultLauncher?: string) {
+  const terminals = [...m.hosts.get(host)!.terminals.values()];
+  applyFrame(m, { type: "snapshot", host, at: 2, terminals, launchers, defaultLauncher });
+}
+
+test("Choose Codex", () => {
+  const m = model({ macbook: [term({ address: "t4c", where: "newssite / Claude Code" }), term({ address: "t48", where: "newssite / #303 GeneApi" })] });
+  withLaunchers(m, "macbook", TWO, "claude");
+  const choice = launcherChoices(m, "macbook");
+  assert.deepEqual(choice, { options: TWO, selected: "claude" });
+  const sibling = siblingFor(group(view(m), "newssite"), "macbook")!;
+  assert.deepEqual(createParams(sibling.address, "", choice ? "codex" : undefined), { target: "t48", launcher: "codex" });
+});
+
+test("Host change rebuilds the agent select", () => {
+  const m = model({
+    macbook: [term({ address: "t9", where: "pts news site / x" })],
+    macmini: [term({ address: "t6", where: "pts news site / main" })],
+  });
+  withLaunchers(m, "macbook", TWO, "codex");
+  withLaunchers(m, "macmini", [{ id: "claude", label: "Claude Code" }], "claude");
+  assert.deepEqual(launcherChoices(m, "macbook"), { options: TWO, selected: "codex" });
+  // Switching to macmini: one option, so no select and no launcher in the command.
+  assert.equal(launcherChoices(m, "macmini"), null);
+  assert.deepEqual(createParams("t6", "x", undefined), { target: "t6", text: "x" });
+});
+
+test("agent select: a default missing from the list preselects the first; no snapshot options means no select", () => {
+  const m = model({ macbook: [term({ address: "t9", where: "w / x" })] });
+  assert.equal(launcherChoices(m, "macbook"), null);
+  withLaunchers(m, "macbook", TWO, "gemini");
+  assert.equal(launcherChoices(m, "macbook")?.selected, "claude");
+  withLaunchers(m, "macbook", TWO);
+  assert.equal(launcherChoices(m, "macbook")?.selected, "claude");
+  assert.equal(launcherChoices(m, "nohost"), null);
+});
+
+test("Launcher refused", () => {
+  const r = { type: "result" as const, id: "x", ok: false as const, error: "launcher_not_allowed" as const };
+  assert.equal(afterCreate(r).closeForm, false);
+  assert.equal(createFeedback(r).text, "launcher_not_allowed");
 });

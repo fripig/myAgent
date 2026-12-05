@@ -74,7 +74,8 @@ export type ErrorCode =
   | "session_limit"
   | "mouse_not_allowed"
   | "issues_failed"
-  | "spectra_failed";
+  | "spectra_failed"
+  | "launcher_not_allowed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -88,6 +89,8 @@ export interface Terminal {
   name?: string;
   statusKind?: string;
   statusMsg?: string;
+  /** Launcher id of a terminal tagged `csr.launcher=<id>` by `create` (non-Claude CLIs). */
+  launcher?: string;
 }
 
 export const MOUSE_KINDS = ["press", "release", "wheel-up", "wheel-down"] as const;
@@ -113,6 +116,8 @@ export interface CmdFrame {
   mouse?: MouseEvent;
   /** Issue number for `create`: the new session starts by reading this issue. */
   issue?: number;
+  /** Launcher id for `create`; the host maps it to a program from its own config. */
+  launcher?: string;
   origin?: string;
 }
 
@@ -211,11 +216,21 @@ export interface ResultErr {
 export type ResultFrame = ResultOk | ResultErr;
 
 // Agent → hub; the hub sets `host` before broadcasting to browsers.
+/** A launch option the host offers for `create` (its argv stays on the host). */
+export interface LauncherInfo {
+  id: string;
+  label: string;
+}
+
 export interface SnapshotFrame {
   type: "snapshot";
   host?: string;
   terminals: Terminal[];
   at: number;
+  /** The host's launch options, in config order. */
+  launchers?: LauncherInfo[];
+  /** Id of the option `create` uses when none is given. */
+  defaultLauncher?: string;
 }
 export interface StatusFrame {
   type: "status";

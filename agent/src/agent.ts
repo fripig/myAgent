@@ -3,7 +3,9 @@
 import { createInterface } from "node:readline";
 import type { ChildProcess } from "node:child_process";
 import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
-import { handleCmd, type IssueDeps } from "./allowlist.ts";
+import { handleCmd, taggedTerminals, type IssueDeps } from "./allowlist.ts";
+import { launcherInfo, parseLaunchers, type LauncherSet } from "./launchers.ts";
+import { NAME_LABEL } from "./hc.ts";
 import { TermWatcher } from "./watch.ts";
 import type { Attacher } from "./attach.ts";
 import { HcFailure } from "./hc.ts";
@@ -53,6 +55,8 @@ export interface AgentDeps {
   startEvents(): EventsProcess;
   /** git/gh/glab runner for `issues` and `create` with an issue; without it `issues` is refused. */
   issues?: IssueDeps;
+  /** Launch options from the config; default: the built-in Claude Code only. */
+  launchers?: LauncherSet;
   clock?: Clock;
   backoff?: Backoff;
   log?: (msg: string) => void;
@@ -87,9 +91,11 @@ export class Agent {
   private readonly log: (msg: string) => void;
   private readonly deps: AgentDeps;
   private readonly watcher: TermWatcher;
+  private readonly launchers: LauncherSet;
 
   constructor(deps: AgentDeps) {
     this.deps = deps;
+    this.launchers = deps.launchers ?? parseLaunchers({});
     this.clock = deps.clock ?? realClock;
     this.backoff = deps.backoff ?? new Backoff();
     this.log = deps.log ?? ((m) => console.log(`${new Date().toISOString()} ${m}`));
@@ -199,7 +205,7 @@ export class Agent {
   }
 
   private async onCmd(frame: CmdFrame): Promise<void> {
-    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues);
+    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues, this.launchers);
     if (result) this.sendFrame(result);
     // A created or closed terminal changes the list: send it now rather than at the next minute.
     if (result?.ok && (frame.action === "create" || frame.action === "close")) await this.refreshSnapshot();
@@ -214,8 +220,22 @@ export class Agent {
     let records: HcTerminalRecord[];
     try {
       records = (await this.deps.hc.ls()).filter((r) => typeof r.address === "string" && isLocal(r.address));
+      // Terminals a non-Claude launcher started: herdr-core reports no agent for them, only the label.
+      const tags = await taggedTerminals(this.deps.hc, this.launchers);
       records = await Promise.all(
         records.map(async (r) => {
+          const launcher = tags.get(r.address);
+          if (launcher !== undefined) {
+            const tagged: HcTerminalRecord = { ...r, launcher };
+            try {
+              const labels = (await this.deps.hc.get(r.address)).labels as Record<string, unknown> | undefined;
+              const name = labels?.[NAME_LABEL];
+              if (typeof name === "string" && name !== "") tagged.name = name;
+            } catch {
+              // The name is cosmetic: list the terminal without it.
+            }
+            return tagged;
+          }
           if (r.status !== "blocked") return r;
           try {
             const full = await this.deps.hc.get(r.address);
@@ -229,7 +249,7 @@ export class Agent {
       this.log(`snapshot failed: ${String(err)}`);
       return;
     }
-    const snap = this.tracker.setSnapshot(records);
+    const snap = { ...this.tracker.setSnapshot(records), launchers: launcherInfo(this.launchers), defaultLauncher: this.launchers.defaultLauncher };
     const key = JSON.stringify(snap.terminals);
     if (key === this.lastSnapshotKey) return;
     if (!this.ws || this.ws.readyState !== OPEN) return;

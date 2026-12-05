@@ -35,6 +35,8 @@ export function toTerminal(r: HcTerminalRecord): Terminal {
   if (where) t.where = where;
   const name = str(r.name);
   if (name) t.name = name;
+  const launcher = str(r.launcher);
+  if (launcher) t.launcher = launcher;
   applyStatus(t, r.status);
   return t;
 }

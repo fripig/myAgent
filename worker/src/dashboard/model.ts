@@ -1,10 +1,18 @@
 // Dashboard state, kept free of the DOM so it can be tested with `node --test`.
 
-import { needsInput, terminalLabel, type Frame, type ResultFrame, type MouseEvent, type TermFrame, type Terminal } from "../../../shared/protocol.ts";
+import { needsInput, terminalLabel, type Frame, type LauncherInfo, type ResultFrame, type MouseEvent, type TermFrame, type Terminal } from "../../../shared/protocol.ts";
 
 export interface HostState {
   online: boolean;
   terminals: Map<string, Terminal>;
+  /** Launch options from the host's latest snapshot (empty until one carries them). */
+  launchers: LauncherInfo[];
+  defaultLauncher?: string;
+}
+
+/** A terminal the dashboard lists: Claude Code, or one a host's non-Claude launcher tagged. */
+export function isListed(t: Terminal): boolean {
+  return t.agent === "claude-code" || (typeof t.launcher === "string" && t.launcher !== "");
 }
 
 export interface Model {
@@ -19,7 +27,7 @@ function hostState(m: Model, host: string): HostState {
   let h = m.hosts.get(host);
   if (!h) {
     // A host is offline until the hub says its agent is connected.
-    h = { online: false, terminals: new Map() };
+    h = { online: false, terminals: new Map(), launchers: [] };
     m.hosts.set(host, h);
   }
   return h;
@@ -30,6 +38,8 @@ export function applyFrame(m: Model, f: Frame): void {
   if (f.type === "snapshot" && typeof f.host === "string" && Array.isArray(f.terminals)) {
     const h = hostState(m, f.host);
     h.terminals = new Map(f.terminals.map((t) => [t.address, t]));
+    h.launchers = Array.isArray(f.launchers) ? f.launchers.filter((l) => typeof l?.id === "string" && typeof l?.label === "string") : [];
+    h.defaultLauncher = typeof f.defaultLauncher === "string" ? f.defaultLauncher : undefined;
   } else if (f.type === "status" && typeof f.host === "string" && f.terminal) {
     hostState(m, f.host).terminals.set(f.terminal.address, f.terminal);
   } else if (f.type === "agent" && typeof f.host === "string") {
@@ -43,6 +53,8 @@ export interface Row {
   label: string;
   status: string;
   statusMsg?: string;
+  /** Label of the launcher that started a tagged (non-Claude) session. */
+  launcherLabel?: string;
   online: boolean;
   cwd: string;
   turn: number;
@@ -140,12 +152,12 @@ function rowOrder(by: SortBy): (a: Row, b: Row) => number {
   return byLabel;
 }
 
-/** Every listed Claude Code terminal as a row, unfiltered. */
+/** Every listed terminal (Claude Code or tagged) as a row, unfiltered. */
 function allRows(m: Model): Row[] {
   const rows: Row[] = [];
   for (const [host, h] of m.hosts) {
     for (const t of h.terminals.values()) {
-      if (t.agent !== "claude-code") continue;
+      if (!isListed(t)) continue;
       const row: Row = {
         host,
         address: t.address,
@@ -157,6 +169,7 @@ function allRows(m: Model): Row[] {
         workspace: workspaceOf(t),
       };
       if (t.statusMsg) row.statusMsg = t.statusMsg;
+      if (t.launcher) row.launcherLabel = h.launchers.find((l) => l.id === t.launcher)?.label ?? t.launcher;
       rows.push(row);
     }
   }
@@ -243,7 +256,8 @@ const SORT_BYS: readonly SortBy[] = ["name", "status", "turn"];
 
 /** Stored collapsed entries kept; ~18 groups exist today, so this only stops unbounded growth. */
 export const MAX_COLLAPSED = 200;
-const COLLAPSE_KEY = /^(host|workspace|status):.+/s;
+// The status group of rows with an empty status ("?") has the empty key, so `status:` alone is valid.
+const COLLAPSE_KEY = /^(?:(?:host|workspace):.+|status:.*)$/s;
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
@@ -323,6 +337,26 @@ export function createHostsFor(g: Group): string[] {
 /** The session a new one starts beside: the group's first row on that host, in the shown order. */
 export function siblingFor(g: Group, host: string): Row | undefined {
   return g.rows.find((r) => r.host === host && r.online);
+}
+
+/**
+ * The agent select for `host`: its launch options in snapshot order with the default preselected
+ * (the first option when the default is not listed); null when it offers one option or none.
+ */
+export function launcherChoices(m: Model, host: string): { options: LauncherInfo[]; selected: string } | null {
+  const h = m.hosts.get(host);
+  if (!h || h.launchers.length < 2) return null;
+  const selected = h.launchers.some((l) => l.id === h.defaultLauncher) ? h.defaultLauncher! : h.launchers[0]!.id;
+  return { options: h.launchers, selected };
+}
+
+/** The `create` fields: `text` only for a non-empty name, `launcher` only when the select was shown. */
+export function createParams(target: string, name: string, launcher: string | undefined): { target: string; text?: string; launcher?: string } {
+  const p: { target: string; text?: string; launcher?: string } = { target };
+  const trimmed = name.trim();
+  if (trimmed) p.text = trimmed;
+  if (launcher !== undefined) p.launcher = launcher;
+  return p;
 }
 
 const errorText = (r: Extract<ResultFrame, { ok: false }>) => (r.detail ? `${r.error}: ${r.detail}` : r.error);

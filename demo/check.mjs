@@ -55,6 +55,40 @@ try {
     await p.locator("#spectra-open").click();
     check(await p.locator(".s-row").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Spectra view lists changes`);
 
+    // Agent select in the create form: studio offers Claude Code and Codex; buildbox offers one option.
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    const tagged = p.locator("#groups .row", { hasText: "購物車重構" }).filter({ hasText: "Codex" });
+    check((await tagged.count()) === 1, `${w}px: tagged Codex session listed with its launcher label`);
+    check((await tagged.locator(".pill").innerText().catch(() => "")) === "?", `${w}px: tagged Codex session shows status ?`);
+    // acme-web spans studio (Claude Code, Codex) and buildbox (one option): switching hosts rebuilds the select.
+    await p.getByRole("button", { name: "在 acme-web 新建 session" }).click();
+    await p.locator("#create-host").selectOption("buildbox");
+    check(await p.locator("#create-launcher-wrap").isHidden(), `${w}px: switching to buildbox hides the agent select`);
+    await p.locator("#create-host").selectOption("studio");
+    const sel = await p.evaluate(() => ({
+      shown: !document.querySelector("#create-launcher-wrap").hidden,
+      options: [...document.querySelectorAll("#create-launcher option")].map((o) => o.textContent),
+      value: document.querySelector("#create-launcher").value,
+    }));
+    check(sel.shown && sel.options.join(",") === "Claude Code,Codex" && sel.value === "claude", `${w}px: switching to studio shows Claude Code, Codex with the default preselected (got ${JSON.stringify(sel)})`);
+    await p.locator("#create-cancel").click();
+    await p.getByRole("button", { name: "在 infra 新建 session" }).click();
+    check(await p.locator("#create-launcher-wrap").isHidden(), `${w}px: no agent select for a host with one option`);
+    await p.locator("#create-cancel").click();
+    if (w === WIDTHS.at(-1) && sel.shown) {
+      // Create once, at the last width only, since it changes the mock's state.
+      await p.getByRole("button", { name: "在 acme-web 新建 session" }).click();
+      await p.locator("#create-host").selectOption("studio");
+      await p.locator("#create-name").fill("codex 試做");
+      await p.locator("#create-launcher").selectOption("codex");
+      await p.locator("#create-submit").click();
+      check(
+        await p.locator("#groups .row", { hasText: "codex 試做" }).filter({ hasText: "Codex" }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false),
+        `${w}px: creating with Codex lists the new tagged session`,
+      );
+    }
+
     console.log(`${String(w).padStart(4)}px  name ${String(m.title).padStart(3)}px${m.cut ? " CUT" : ""}`);
     await ctx.close();
   }

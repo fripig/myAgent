@@ -224,6 +224,40 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
 
 `wrangler.jsonc` 不在 git 裡，`git pull` 不會動到它。如果 `wrangler.example.jsonc` 有新增設定（例如新的 binding 或 migration），要自己把變更合併進你的 `wrangler.jsonc`。可以用 `diff wrangler.example.jsonc wrangler.jsonc` 比對。
 
+## 新 session 可選的 agent（選用）
+
+預設「＋」只會開 Claude Code。要讓某台電腦也能開其他 agent CLI，或用不同參數開 Claude，就在**那台電腦**的 `~/.config/claude-session-remote/agent.json` 加上 `launchers` 和 `defaultLauncher`：
+
+```json
+{
+  "hubUrl": "…",
+  "token": "…",
+  "launchers": [
+    { "id": "claude", "label": "Claude Code", "argv": ["claude"] },
+    { "id": "claude-opus", "label": "Claude Opus", "argv": ["claude", "--model", "opus"] },
+    { "id": "codex", "label": "Codex", "argv": ["codex"] }
+  ],
+  "defaultLauncher": "claude"
+}
+```
+
+改完重啟 agent：`launchctl kickstart -k gui/$(id -u)/com.myagent.claude-session-remote`。
+
+- **規則**：
+  - 最多 8 個。
+  - `id` 只能用小寫英數和 `-`，最長 32 字。
+  - `label` 是網頁上顯示的名字，最長 32 字。
+  - `argv` 是要執行的程式和參數，最多 16 個。
+  - 寫錯時 agent 不會啟動，log 會寫出是哪個欄位錯了。
+- **網頁**：這台電腦有兩個以上選項時，「＋」表單會多一個 Agent 下拉選單，預設選 `defaultLauncher`。網頁只傳選項的 `id`，程式和參數只存在這個檔案裡。
+- **Claude 的選項**（`argv` 第一個是 `claude`，或以 `/claude` 結尾的路徑）：照原本的方式啟動，額外參數放在名稱前面。狀態、「需要輸入」、回答卡片都照常。
+  - 一律執行 login shell `PATH` 上的 `claude`。`argv` 第一個只用來認出這是 Claude 選項，寫成絕對路徑也不會改用那個路徑。`claude` 不在 `PATH` 上時，要先把它加進 zsh 設定檔的 `PATH`。
+- **其他 CLI**（例如 `codex`、`gemini`）：
+  - herdr-core 認不出它們，所以列表上的狀態一律是 `?`，不會出現在「需要輸入」，也沒有回答卡片。第一次執行時的信任資料夾、服務條款等畫面，要打開 session 看即時畫面，用按鍵回答。
+  - agent 用標籤 `csr.launcher=<id>` 認出自己開的 session。你自己在 Herdr 手動開的 codex 不會出現在列表上。
+  - 不在 login shell `PATH` 裡的程式（例如裝在 nvm 底下的 `gemini`），`argv` 第一個要寫絕對路徑，不然開了會馬上結束。這只適用於非 Claude 的 CLI。
+- **從 issue 開 session（▶）**：一律用 Claude Code，因為只有 Claude 能帶入讀 issue 的第一句 prompt。
+
 ## 新增一台電腦
 
 1. 在 `agent-tokens.json` 加上新主機和一組新 token（`openssl rand -hex 32`），再把**包含所有主機**的完整 JSON 存回去：`npx wrangler secret put AGENT_TOKENS < ~/.config/claude-session-remote/agent-tokens.json`。

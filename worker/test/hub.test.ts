@@ -126,6 +126,24 @@ describe("Command routing and results", () => {
     expect("issue" in cmd).toBe(false);
     closeAll(mm, ui);
   });
+
+  it("Launcher id forwarded", async () => {
+    const mb = await connectAgent("aaa");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r3", host: "macbook", action: "create", target: "t4w", launcher: "codex" }));
+    const cmd = await mb.next((f) => f.type === "cmd");
+    expect(cmd.launcher).toBe("codex");
+    closeAll(mb, ui);
+  });
+
+  it("Non-string launcher dropped", async () => {
+    const mb = await connectAgent("aaa");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r4", host: "macbook", action: "create", target: "t4w", launcher: ["codex", "--yolo"] }));
+    const cmd = await mb.next((f) => f.type === "cmd");
+    expect("launcher" in cmd).toBe(false);
+    closeAll(mb, ui);
+  });
 });
 
 describe("Agent offline handling per host", () => {
@@ -177,6 +195,31 @@ describe("Status fan-out and last snapshot per host", () => {
     const leading = firstOther === -1 ? ui.frames : ui.frames.slice(0, firstOther);
     expect(leading.filter((f) => f.type === "snapshot")).toHaveLength(2);
     closeAll(mm, mb, ui);
+  });
+
+  it("Launch options replayed", async () => {
+    const mb = await connectAgent("aaa");
+    const launchers = [
+      { id: "claude", label: "Claude Code" },
+      { id: "codex", label: "Codex" },
+    ];
+    mb.ws.send(JSON.stringify({ type: "snapshot", terminals: [], at: 1000, launchers, defaultLauncher: "codex" }));
+    await sleep(100);
+    const ui = await connectUi();
+    const snap = await ui.next((f) => f.type === "snapshot" && f.host === "macbook");
+    expect(snap).toEqual({ type: "snapshot", host: "macbook", terminals: [], at: 1000, launchers, defaultLauncher: "codex" });
+    closeAll(mb, ui);
+  });
+
+  it("malformed launch options are not stored", async () => {
+    const mb = await connectAgent("aaa");
+    mb.ws.send(JSON.stringify({ type: "snapshot", terminals: [], at: 1000, launchers: "codex", defaultLauncher: 7 }));
+    await sleep(100);
+    const ui = await connectUi();
+    const snap = await ui.next((f) => f.type === "snapshot" && f.host === "macbook");
+    expect("launchers" in snap).toBe(false);
+    expect("defaultLauncher" in snap).toBe(false);
+    closeAll(mb, ui);
   });
 
   it("a status change updates the stored snapshot for later pages", async () => {

@@ -152,16 +152,20 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 
 **新建 session（`create`）**
 
-- 網頁只指定同一台電腦上一個現有的 Claude Code session。新 session 開在它的資料夾、同一個 Herdr 桌面版 space。
-- agent 固定執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`。名稱最多 64 字，單獨當一個參數。
+- 網頁只指定同一台電腦上一個現有的 session。新 session 開在它的資料夾、同一個 Herdr 桌面版 space。
+- 預設執行 `/bin/zsh -lc 'exec claude "$@"' csr [-n 名稱]`。名稱最多 64 字，單獨當一個參數。
+- 電腦的 `agent.json` 有設定其他啟動選項時，表單多一個 Agent 下拉選單（設定方式見 [setup.md](docs/setup.md#新-session-可選的-agent選用)）：
+  - 網頁只傳選項的 id。程式和參數只存在那台電腦的設定檔裡，不在清單上的 id 一律拒絕（`launcher_not_allowed`）。
+  - Claude 選項：額外參數接在 `csr` 後面。
+  - 其他 CLI：執行 `/bin/zsh -lc 'exec "$@"' csr <argv…>`，並加上 herdr-core 標籤 `csr.launcher=<id>`，有名稱時再加 `csr.name=<名稱>`。這類 session 在列表上的狀態是 `?`，沒有「需要輸入」和回答卡片。
 - 網頁不能指定路徑、程式或參數。
-- 每台電腦的 Claude Code session 達 40 個就拒絕（`session_limit`）。
+- 每台電腦的 session（Claude Code 加上有標籤的）達 40 個就拒絕（`session_limit`）。
 - 用 login shell 是為了拿到平常的 `PATH`，所以會讀你的 zsh 設定檔，和桌面版分頁一樣。
 - 帶 issue 編號（1–999999 的整數）時，agent 在名稱後面多加一個參數當第一句 prompt。內容固定，只有編號和 `gh`／`glab` 會變；網頁不能指定 prompt 文字。
 
 **列出 issue（`issues`）**
 
-- 只對活著的 Claude Code session 的資料夾執行。
+- 只對活著的 Claude Code session（或有 `csr.launcher` 標籤的 session）的資料夾執行。
 - 除了 `hc`，agent 只會啟動 `/bin/zsh -lc 'exec "$@"' csr` 加上這幾組固定指令：
   - `git rev-parse --show-toplevel`
   - `git remote get-url origin`
@@ -173,7 +177,7 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 
 **Spectra change（`spectra`、`spectra-doc`）**
 
-- 只對活著的 Claude Code session 的資料夾執行，唯讀。
+- 只對活著的 Claude Code session（或有 `csr.launcher` 標籤的 session）的資料夾執行，唯讀。
 - 透過同一個固定 login shell，只跑 `git rev-parse --show-toplevel` 和 `git rev-parse --path-format=absolute --git-common-dir`，其餘用 Node 直接讀檔。
 - `spec_dir`：讀 repo 根目錄的 `.spectra.yaml` 決定。沒寫就是 `openspec`；指到 repo 外也改用 `openspec`。
 - `spectra` 只列三個資料夾的 change：
@@ -190,13 +194,13 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 
 **關閉 session（`close`）**
 
-- 對 Claude Code session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。
+- 對 session 執行 `hc kill` 再 `hc rm`，會結束**整個 Herdr 分頁**（包括外層 shell）。
 - 網頁要連按兩次「關閉」。
 - 對話之後仍可在該資料夾用 `claude --resume` 接回。
 
 ### 風險
 
-- **能通過 Access 的人可以在電腦上啟動新的 Claude 程序，也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權。
+- **能通過 Access 的人可以在電腦上啟動新的 Claude 程序（或 `agent.json` 裡設定的其他 CLI），也能關掉任何 Claude Code 分頁。** 新 session 不帶自動允許模式，用工具時仍會詢問授權；`launchers` 裡如果寫了自動允許的參數（例如 Codex 的 `--full-auto`），開出來的 session 就沒有這層保護。
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
 - **能通過 Access 的人可以看到你在這些 repo 被指派的 issue 標題**，因為 agent 用主機上 `gh`／`glab` 的登入身分讀取。
 - **能通過 Access 的人可以讀 session 所在 repo 裡 Spectra change 資料夾內的所有 `.md`**，包括暫存（parked）中的草稿。

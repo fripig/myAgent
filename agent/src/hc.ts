@@ -5,6 +5,7 @@
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { LIMITS, type ErrorCode } from "../../shared/protocol.ts";
+import type { Launcher } from "./launchers.ts";
 
 export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "interrupt", "run", "kill", "rm", "connect"] as const;
 
@@ -14,6 +15,16 @@ export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "i
  * The session name arrives as its own argv element and is never part of the script.
  */
 export const CREATE_ARGV = ["/bin/zsh", "-lc", 'exec claude "$@"', "csr"] as const;
+
+/**
+ * The login shell a tagged (non-Claude) launcher starts through: it execs the launcher's argv,
+ * which comes only from this host's config and follows `csr` ($0) as separate argv elements.
+ */
+export const TAGGED_ARGV = ["/bin/zsh", "-lc", 'exec "$@"', "csr"] as const;
+
+/** herdr-core label that marks a terminal started by a tagged launcher, and the one holding its name. */
+export const LAUNCHER_LABEL = "csr.launcher";
+export const NAME_LABEL = "csr.name";
 export type HcSubcommand = (typeof HC_SUBCOMMANDS)[number];
 
 export interface RunOutput {
@@ -94,16 +105,19 @@ export interface HcTerminalRecord {
 
 export interface Hc {
   ls(): Promise<HcTerminalRecord[]>;
+  /** Live terminals carrying the label `csr.launcher=<id>`. */
+  lsTagged(id: string): Promise<HcTerminalRecord[]>;
   get(target: string): Promise<HcTerminalRecord>;
   read(target: string): Promise<string>;
   send(target: string, text: string): Promise<unknown>;
   keys(target: string, key: string): Promise<unknown>;
   interrupt(target: string): Promise<unknown>;
   /**
-   * Start Claude Code in `cwd`, in Herdr desktop space `space` when given, with `prompt` as its
-   * first message when given; returns the new address.
+   * Start `launcher` (default: plain Claude Code) in `cwd`, in Herdr desktop space `space` when
+   * given; returns the new address. A Claude launcher gets the name as `-n` and `prompt` as its
+   * first message; a tagged launcher gets the `csr.launcher`/`csr.name` labels and no prompt.
    */
-  create(cwd: string, name: string | undefined, space: string | undefined, prompt?: string): Promise<{ address: string }>;
+  create(cwd: string, name: string | undefined, space: string | undefined, prompt?: string, launcher?: Launcher): Promise<{ address: string }>;
   /** End the terminal's program, then remove it (this closes its Herdr desktop tab). */
   close(target: string): Promise<unknown>;
 }
@@ -130,6 +144,10 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
       const v = json(await call("ls", ["--json"])) as { terminals?: unknown };
       return Array.isArray(v.terminals) ? (v.terminals as HcTerminalRecord[]) : [];
     },
+    async lsTagged(id) {
+      const v = json(await call("ls", ["--json", "--label", `${LAUNCHER_LABEL}=${id}`])) as { terminals?: unknown };
+      return Array.isArray(v.terminals) ? (v.terminals as HcTerminalRecord[]) : [];
+    },
     async get(target) {
       return json(await call("get", ["--json", target])) as HcTerminalRecord;
     },
@@ -146,13 +164,21 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
     async interrupt(target) {
       return json(await call("interrupt", ["--json", target]));
     },
-    async create(cwd, name, space, prompt) {
+    async create(cwd, name, space, prompt, launcher) {
       const args = ["--bg", "--json", "--no-parent", "--cwd", cwd];
       if (space !== undefined) args.push("--label", `herdr.space=${space}`);
-      args.push("--", ...CREATE_ARGV);
-      if (name !== undefined) args.push("-n", name);
-      // claude's positional prompt: the session starts with this message. Only agent-built text reaches here.
-      if (prompt !== undefined) args.push(prompt);
+      if (launcher === undefined || launcher.claude) {
+        // Extra arguments of a Claude launcher (e.g. --model opus) go before the name and prompt.
+        args.push("--", ...CREATE_ARGV, ...(launcher?.argv.slice(1) ?? []));
+        if (name !== undefined) args.push("-n", name);
+        // claude's positional prompt: the session starts with this message. Only agent-built text reaches here.
+        if (prompt !== undefined) args.push(prompt);
+      } else {
+        if (prompt !== undefined) throw new HcFailure(`launcher ${launcher.id} takes no prompt`);
+        args.push("--label", `${LAUNCHER_LABEL}=${launcher.id}`);
+        if (name !== undefined) args.push("--label", `${NAME_LABEL}=${name}`);
+        args.push("--", ...TAGGED_ARGV, ...launcher.argv);
+      }
       const out = json(await call("run", args)) as { address?: unknown };
       if (typeof out?.address !== "string" || out.address === "") throw new HcFailure("hc run printed no address");
       return { address: out.address };

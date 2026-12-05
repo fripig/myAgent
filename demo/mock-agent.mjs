@@ -127,8 +127,16 @@ const hosts = {
       t("t1", "acme-web / 1", "blocked", 12, "acme-web", { statusKind: "permission", statusMsg: "Bash: npm test -- cart" }),
       t("t2", "acme-web / 2", "working", 5, "acme-web"),
       t("t3", "docs-site / 1", "idle", 3, "docs-site"),
+      // Started by the codex launcher: herdr-core reports no agent or status, only the csr.launcher tag.
+      t("t7", "acme-web / 購物車重構", "", 0, "acme-web", { agent: "", launcher: "codex", name: "購物車重構" }),
     ],
-    screen: { t1: "acme-web-permission", t2: ["generic", "~/code/acme-web", "把首頁的圖片改成 lazy loading"], t3: ["generic", "~/code/docs-site", "更新安裝說明"] },
+    // studio offers two launch options (ids and labels only, as a real agent advertises them).
+    launchers: [
+      { id: "claude", label: "Claude Code" },
+      { id: "codex", label: "Codex" },
+    ],
+    defaultLauncher: "claude",
+    screen: { t7: ["generic", "~/code/acme-web", "把購物車的計價邏輯拆成獨立模組"], t1: "acme-web-permission", t2: ["generic", "~/code/acme-web", "把首頁的圖片改成 lazy loading"], t3: ["generic", "~/code/docs-site", "更新安裝說明"] },
   },
   laptop: {
     terms: [
@@ -139,8 +147,9 @@ const hosts = {
     screen: { t1: "mobile-question", t2: ["generic", "~/code/mobile-app", "整理 release note"], t5: ["generic", "~/code/api-gateway", "加上 rate limit 的監控"] },
   },
   buildbox: {
-    terms: [t("t1", "infra / 1", "idle", 2, "infra"), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline")],
-    screen: { t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
+    // t3 puts acme-web on two hosts, so the create form shows a host select (buildbox offers one launch option).
+    terms: [t("t1", "infra / 1", "idle", 2, "infra"), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
+    screen: { t3: ["generic", "~/code/acme-web", "修好 CI 的快取設定"], t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
   },
 };
 
@@ -227,7 +236,8 @@ function startHost(host) {
   const leases = new Map(); // origin|target -> seq
   const ws = new WebSocket(HUB, { headers: { Authorization: `Bearer ${TOKENS[host]}` } });
   const send = (f) => ws.readyState === 1 && ws.send(JSON.stringify(f));
-  const snapshot = () => send({ type: "snapshot", terminals: h.terms, at: Date.now() });
+  const snapshot = () =>
+    send({ type: "snapshot", terminals: h.terms, at: Date.now(), launchers: h.launchers ?? [{ id: "claude", label: "Claude Code" }], defaultLauncher: h.defaultLauncher ?? "claude" });
   const term = (origin, target, data) => {
     const key = `${origin}|${target}`;
     if (!leases.has(key)) return;
@@ -292,6 +302,22 @@ function startHost(host) {
       case "interrupt":
       case "mouse":
         return ok(cmd);
+      case "create": {
+        const options = h.launchers ?? [{ id: "claude", label: "Claude Code" }];
+        const id = cmd.launcher ?? h.defaultLauncher ?? "claude";
+        if (!options.some((o) => o.id === id)) return send({ type: "result", id: cmd.id, origin, ok: false, error: "launcher_not_allowed" });
+        const sib = h.terms.find((x) => x.address === target);
+        const address = `t${(h.terms.length + 20).toString(36)}`;
+        const rec =
+          id === "claude"
+            ? { address, agent: "claude-code", cwd: sib?.cwd ?? HOME, state: "live", status: "idle", turn: 0, ...(cmd.text ? { name: cmd.text } : {}) }
+            : { address, agent: "", cwd: sib?.cwd ?? HOME, state: "live", status: "", turn: 0, launcher: id, ...(cmd.text ? { name: cmd.text } : {}) };
+        if (sib?.where) rec.where = `${sib.where.split(" / ")[0]} / ${cmd.text ?? id}`;
+        h.terms.push(rec);
+        h.screen[address] = ["generic", sib?.cwd?.replace(HOME, "~/code") ?? "~", cmd.text ?? "新 session"];
+        ok(cmd, { address });
+        return snapshot();
+      }
       case "issues":
         return ok(cmd, issuesData);
       case "spectra":

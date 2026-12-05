@@ -133,6 +133,56 @@ test("Shell injection in the name stays one argument", async () => {
   assert.equal(argv.filter((a) => a.includes("rm -rf")).length, 1);
 });
 
+const BUILTIN = { id: "claude", label: "Claude Code", argv: ["claude"], claude: true };
+const OPUS = { id: "claude-opus", label: "Claude Opus", argv: ["claude", "--model", "opus"], claude: true };
+const CODEX = { id: "codex", label: "Codex", argv: ["codex"], claude: false };
+
+test("create with the built-in launcher keeps today's argv exactly", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5a"}' });
+  const hc = createHc(run);
+  await hc.create("/Users/x/git/myAgent", "fix login", "spd42", undefined, BUILTIN);
+  await hc.create("/Users/x/git/myAgent", "fix login", "spd42");
+  assert.deepEqual(calls[0], calls[1]);
+});
+
+test("Claude launcher with arguments puts them after csr, before -n and the prompt", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5a"}' });
+  await createHc(run).create("/a/b", "x", undefined, "請讀", OPUS);
+  assert.deepEqual(calls[0], ["run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--", ...LOGIN, "--model", "opus", "-n", "x", "請讀"]);
+});
+
+test("Codex session created: generic exec with launcher and name labels", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t70"}' });
+  const r = await createHc(run).create("/Users/x/git/myAgent", "refactor", "spd42", undefined, CODEX);
+  assert.deepEqual(r, { address: "t70" });
+  assert.deepEqual(calls[0], [
+    "run", "--bg", "--json", "--no-parent", "--cwd", "/Users/x/git/myAgent",
+    "--label", "herdr.space=spd42", "--label", "csr.launcher=codex", "--label", "csr.name=refactor",
+    "--", "/bin/zsh", "-lc", 'exec "$@"', "csr", "codex",
+  ]);
+});
+
+test("tagged launcher without a name or space carries only the launcher label", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t71"}' });
+  await createHc(run).create("/a/b", undefined, undefined, undefined, { ...CODEX, argv: ["/opt/bin/codex", "--full-auto"] });
+  assert.deepEqual(calls[0], [
+    "run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--label", "csr.launcher=codex",
+    "--", "/bin/zsh", "-lc", 'exec "$@"', "csr", "/opt/bin/codex", "--full-auto",
+  ]);
+});
+
+test("tagged launcher never receives the prompt", async () => {
+  const { run } = fakeRunner({ stdout: '{"address":"t71"}' });
+  await assert.rejects(createHc(run).create("/a/b", undefined, undefined, "請讀", CODEX), (err: unknown) => err instanceof HcFailure);
+});
+
+test("lsTagged lists terminals carrying csr.launcher=<id>", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"terminals":[{"address":"t70","agent":null,"state":"live"}]}' });
+  const terminals = await createHc(run).lsTagged("codex");
+  assert.deepEqual(calls, [["ls", "--json", "--label", "csr.launcher=codex"]]);
+  assert.deepEqual(terminals.map((t) => t.address), ["t70"]);
+});
+
 test("create fails with hc_failed when hc run prints no address", async () => {
   const { run } = fakeRunner({ stdout: '{"state":"live"}' });
   await assert.rejects(createHc(run).create("/a/b", undefined, undefined), (err: unknown) => {

@@ -7,12 +7,16 @@ import { Agent, eventsFromChild, type AgentConfig, type WsLike } from "./agent.t
 import { createHc, execRunner, spawnEvents } from "./hc.ts";
 import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
+import { parseLaunchers, type LauncherSet } from "./launchers.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
 
 interface FileConfig extends AgentConfig {
   /** Path to herdr-core; default ~/.local/bin/herdr-core. */
   hcPath?: string;
+  /** Launch options for `create`; see launchers.ts. */
+  launchers?: unknown;
+  defaultLauncher?: unknown;
 }
 
 function fatal(msg: string): never {
@@ -40,7 +44,17 @@ export function loadConfig(path: string): FileConfig {
   return cfg;
 }
 
-const cfg = loadConfig(process.argv[2] ?? DEFAULT_CONFIG);
+export function loadLaunchers(cfg: FileConfig, path: string): LauncherSet {
+  try {
+    return parseLaunchers(cfg);
+  } catch (err) {
+    fatal(`config ${path}: ${(err as Error).message}`);
+  }
+}
+
+const configPath = process.argv[2] ?? DEFAULT_CONFIG;
+const cfg = loadConfig(configPath);
+const launchers = loadLaunchers(cfg, configPath);
 const hcPath = cfg.hcPath ?? join(homedir(), ".local", "bin", "herdr-core");
 if (!existsSync(hcPath)) fatal(`herdr-core not found at ${hcPath}`);
 
@@ -51,6 +65,7 @@ const agent = new Agent({
   connect: (url, headers) => new WebSocket(url, { headers } as unknown as string[]) as unknown as WsLike,
   startEvents: () => eventsFromChild(spawnEvents(hcPath)),
   issues: { tool: createTool(execProcessRunner()) },
+  launchers,
 });
 agent.start();
 
