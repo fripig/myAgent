@@ -1,5 +1,6 @@
 {
   "name": "claude-session-remote-agent",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Host agent: connects out to the relay hub and drives local herdr-core (hc) terminals through a fixed allowlist. No runtime dependencies; runs on Node 26 with native TypeScript.",

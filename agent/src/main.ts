@@ -8,6 +8,7 @@ import { createHc, execRunner, spawnEvents } from "./hc.ts";
 import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
 import { parseLaunchers, type LauncherSet } from "./launchers.ts";
+import { AGENT_VERSION, startupLine } from "./version.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
 
@@ -53,6 +54,7 @@ export function loadLaunchers(cfg: FileConfig, path: string): LauncherSet {
 }
 
 const configPath = process.argv[2] ?? DEFAULT_CONFIG;
+console.log(`${new Date().toISOString()} ${startupLine(AGENT_VERSION, process.pid)}`);
 const cfg = loadConfig(configPath);
 const launchers = loadLaunchers(cfg, configPath);
 const hcPath = cfg.hcPath ?? join(homedir(), ".local", "bin", "herdr-core");

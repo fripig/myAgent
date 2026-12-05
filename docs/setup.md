@@ -216,6 +216,16 @@ tail -3 ~/Library/Logs/claude-session-remote.log          # 最後是 connected 
 
 ## 更新
 
+先在每台電腦檢查 agent 要不要升級（不會改動任何東西）：
+
+```sh
+agent/scripts/check-update.sh
+```
+
+它比對三個版本：正在執行的 agent（啟動時寫在 log 裡）、磁碟上的 `agent/package.json`、GitHub 上最新的 release，最後印出要執行的指令。結束碼：`0` 已是最新、`2` 需要升級或重新載入、`1` 檢查本身失敗（例如連不到 GitHub）。版本號跟著 GitHub release 的 `vX.Y.Z` tag。
+
+升級：
+
 ```sh
 git pull
 cd worker && npm install && npm run deploy   # Worker 和網頁
