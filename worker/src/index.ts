@@ -39,27 +39,44 @@ function hub(env: Env) {
   return env.HUB.get(env.HUB.idFromName("hub"));
 }
 
+/**
+ * Clickjacking: another site could frame the signed-in dashboard and trick the owner into clicking it.
+ * Every response but a WebSocket upgrade (101, never rendered and carrying the socket) refuses framing.
+ * A copy, because responses from the assets binding have immutable headers.
+ */
+function forbidFraming(res: Response): Response {
+  if (res.status === 101) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  out.headers.set("X-Frame-Options", "DENY");
+  return out;
+}
+
+async function route(req: Request, env: Env): Promise<Response> {
+  const { pathname } = new URL(req.url);
+  if (!(await accessOk(req, env, pathname))) return new Response("Forbidden", { status: 403 });
+
+  if (pathname === "/agent") {
+    const host = await hostForBearer(req.headers.get("Authorization"), env.AGENT_TOKENS);
+    if (!host) return new Response("Unauthorized", { status: 401 });
+    if (!isUpgrade(req)) return new Response("Upgrade Required", { status: 426 });
+    // A fresh request: nothing the client sent (headers, query) reaches the hub except the upgrade.
+    return hub(env).fetch(`https://hub/agent?host=${encodeURIComponent(host)}`, { headers: { Upgrade: "websocket" } });
+  }
+
+  if (pathname === "/ws") {
+    if (!isUpgrade(req)) return new Response("Upgrade Required", { status: 426 });
+    // Cross-site WebSocket hijacking: another page in the signed-in browser could open this socket
+    // carrying the Access cookie. Only the dashboard's own origin may connect; a missing Origin is refused too.
+    if (req.headers.get("Origin") !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
+    return hub(env).fetch("https://hub/ui", { headers: { Upgrade: "websocket" } });
+  }
+
+  return env.ASSETS.fetch(req);
+}
+
 export default {
   async fetch(req, env): Promise<Response> {
-    const { pathname } = new URL(req.url);
-    if (!(await accessOk(req, env, pathname))) return new Response("Forbidden", { status: 403 });
-
-    if (pathname === "/agent") {
-      const host = await hostForBearer(req.headers.get("Authorization"), env.AGENT_TOKENS);
-      if (!host) return new Response("Unauthorized", { status: 401 });
-      if (!isUpgrade(req)) return new Response("Upgrade Required", { status: 426 });
-      // A fresh request: nothing the client sent (headers, query) reaches the hub except the upgrade.
-      return hub(env).fetch(`https://hub/agent?host=${encodeURIComponent(host)}`, { headers: { Upgrade: "websocket" } });
-    }
-
-    if (pathname === "/ws") {
-      if (!isUpgrade(req)) return new Response("Upgrade Required", { status: 426 });
-      // Cross-site WebSocket hijacking: another page in the signed-in browser could open this socket
-      // carrying the Access cookie. Only the dashboard's own origin may connect; a missing Origin is refused too.
-      if (req.headers.get("Origin") !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
-      return hub(env).fetch("https://hub/ui", { headers: { Upgrade: "websocket" } });
-    }
-
-    return env.ASSETS.fetch(req);
+    return forbidFraming(await route(req, env));
   },
 } satisfies ExportedHandler<Env>;

@@ -3,6 +3,43 @@ import { describe, expect, it } from "vitest";
 import { verifyAccessJwt } from "../src/access.ts";
 import { AUD, TEAM, connectAgent, connectUi, makeJwt } from "./helpers.ts";
 
+describe("Worker responses forbid framing", () => {
+  const expectNoFraming = (res: Response, label: string) => {
+    expect(res.headers.get("Content-Security-Policy"), label).toBe("frame-ancestors 'none'");
+    expect(res.headers.get("X-Frame-Options"), label).toBe("DENY");
+  };
+
+  it("Dashboard page and script cannot be framed: / and /app.js carry both headers", async () => {
+    for (const path of ["/", "/app.js"]) {
+      const res = await SELF.fetch(`https://hub.test${path}`, { headers: { "Cf-Access-Jwt-Assertion": await makeJwt() } });
+      await res.arrayBuffer();
+      expect(res.status, path).toBe(200);
+      expectNoFraming(res, path);
+    }
+  });
+
+  it("Refused request carries the same headers: 403 on / without a JWT", async () => {
+    const res = await SELF.fetch("https://hub.test/");
+    await res.arrayBuffer();
+    expect(res.status).toBe(403);
+    expectNoFraming(res, "403");
+  });
+
+  it("the Worker's 401 and 426 responses carry the same headers", async () => {
+    const jwt = await makeJwt();
+    const cases: [string, RequestInit, number][] = [
+      ["/agent", { headers: { Upgrade: "websocket", "Cf-Access-Jwt-Assertion": jwt } }, 401],
+      ["/ws", { headers: { "Cf-Access-Jwt-Assertion": jwt } }, 426],
+    ];
+    for (const [path, init, status] of cases) {
+      const res = await SELF.fetch(`https://hub.test${path}`, init);
+      await res.arrayBuffer();
+      expect(res.status, path).toBe(status);
+      expectNoFraming(res, path);
+    }
+  });
+});
+
 describe("Browser access requires a valid Cloudflare Access identity", () => {
   it("Request without Access JWT: 403, hub not reached", async () => {
     const res = await SELF.fetch("https://hub.test/ws", { headers: { Upgrade: "websocket" } });
