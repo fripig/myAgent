@@ -73,7 +73,7 @@ The hub SHALL hold at most one agent socket per host id, and agents of different
 ---
 ### Requirement: Command routing and results
 
-The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket, passing on the frame's `target`, `text`, `key` and `mouse` fields unchanged, and passing on `issue` only when it is a number, and SHALL deliver each agent `result` frame and each agent `term` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `term` frames. Term frames SHALL NOT be stored.
+The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket, passing on the frame's `target`, `text`, `key` and `mouse` fields unchanged, passing on `issue` only when it is a number, and passing on `launcher` only when it is a string, and SHALL deliver each agent `result` frame and each agent `term` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `term` frames. Term frames SHALL NOT be stored.
 
 #### Scenario: Command reaches only its host
 
@@ -100,6 +100,16 @@ The hub SHALL forward each browser `cmd` frame only to the agent socket of the f
 - **WHEN** a browser sends `{ "type": "cmd", "id": "r2", "host": "macbook", "action": "create", "target": "t4w", "text": "#12 x", "issue": 12 }`
 - **THEN** the `macbook` agent receives a frame with `"issue": 12`
 
+#### Scenario: Launcher id forwarded
+
+- **WHEN** a browser sends `{ "type": "cmd", "id": "r3", "host": "macbook", "action": "create", "target": "t4w", "launcher": "codex" }`
+- **THEN** the `macbook` agent receives a frame with `"launcher": "codex"`
+
+#### Scenario: Non-string launcher dropped
+
+- **WHEN** a browser sends a `create` with `"launcher": ["codex", "--yolo"]`
+- **THEN** the agent receives the frame without a `launcher` field
+
 #### Scenario: Non-numeric issue dropped
 
 - **WHEN** a browser sends a `create` with `"issue": "12; rm -rf ~"`
@@ -118,7 +128,7 @@ When the `host` of a browser `cmd` has no connected agent socket, the hub SHALL 
 ---
 ### Requirement: Status fan-out and last snapshot per host
 
-The hub SHALL broadcast every agent `snapshot` and `status` frame to all browser sockets with `host` set to the sending socket's host id, overwriting any `host` value the agent supplied, SHALL persist the most recent `snapshot` of each host in Durable Object storage, and SHALL send every stored snapshot to each newly connected browser socket.
+The hub SHALL broadcast every agent `snapshot` and `status` frame to all browser sockets with `host` set to the sending socket's host id, overwriting any `host` value the agent supplied, SHALL keep a snapshot's `launchers` when it is an array and its `defaultLauncher` when it is a string, in both the broadcast and the stored copy, SHALL persist the most recent `snapshot` of each host in Durable Object storage, and SHALL send every stored snapshot to each newly connected browser socket.
 
 #### Scenario: Agent cannot spoof another host
 
@@ -129,6 +139,11 @@ The hub SHALL broadcast every agent `snapshot` and `status` frame to all browser
 
 - **WHEN** both hosts have sent snapshots and a browser connects afterwards
 - **THEN** the browser receives both stored snapshots before any new agent frame arrives
+
+#### Scenario: Launch options replayed
+
+- **WHEN** the `macbook` agent sent a snapshot with `launchers: [{ "id": "claude", "label": "Claude Code" }, { "id": "codex", "label": "Codex" }]` and `defaultLauncher: "codex"`, and a browser connects afterwards
+- **THEN** the stored snapshot it receives for `macbook` carries the same `launchers` and `defaultLauncher`
 
 ##### Example: stored snapshot replay
 
