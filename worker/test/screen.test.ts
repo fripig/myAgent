@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyTermFrame, fitFontSize, termBytes, watchPlan } from "../src/dashboard/model.ts";
-import type { TermFrame } from "../../shared/protocol.ts";
+import { applyTermFrame, fitFontSize, MAX_WATCH_RETRIES, retryAfterRefusal, shouldRetryWatch, termBytes, watchPlan } from "../src/dashboard/model.ts";
+import type { ResultFrame, TermFrame } from "../../shared/protocol.ts";
 
 test("Hidden page stops watching; visible again watches again", () => {
   const k = { host: "macbook", target: "t4x" };
@@ -17,6 +17,31 @@ test("switching or closing the panel unwatches the old session", () => {
   assert.deepEqual(watchPlan(a, { selected: b, visible: true }), { unwatch: a, watch: b });
   assert.deepEqual(watchPlan(a, { selected: null, visible: true }), { unwatch: a });
   assert.deepEqual(watchPlan(a, { selected: { ...a }, visible: true }), {}, "same session: nothing to change");
+});
+
+// ---------- watch retry (a session created moments ago) ----------
+
+const refused = (error: "target_not_allowed" | "watch_limit"): ResultFrame => ({ type: "result", id: "1", ok: false, error });
+
+test("A just-created session refused as target_not_allowed is retried once its host lists it", () => {
+  const k = { host: "macbook2", target: "t3h" };
+  const retry = retryAfterRefusal(k, refused("target_not_allowed"), null);
+  assert.deepEqual(retry, { ...k, left: MAX_WATCH_RETRIES });
+  assert.equal(shouldRetryWatch(retry, k, null, false), false, "not listed yet (still a shell): wait");
+  assert.equal(shouldRetryWatch(retry, k, null, true), true, "listed as Claude Code: watch again");
+  assert.equal(shouldRetryWatch(retry, k, k, true), false, "already watching");
+  assert.equal(shouldRetryWatch(retry, { host: "macbook2", target: "t9" }, null, true), false, "another session selected");
+});
+
+test("Other refusals are not retried, and retries stop when the budget is spent", () => {
+  const k = { host: "macbook2", target: "t3h" };
+  assert.equal(retryAfterRefusal(k, refused("watch_limit"), null), null);
+  assert.equal(retryAfterRefusal(k, { type: "result", id: "1", ok: true, data: null }, null), null);
+  // A refusal of the same session keeps the remaining budget; none left gives up.
+  assert.deepEqual(retryAfterRefusal(k, refused("target_not_allowed"), { ...k, left: 1 }), { ...k, left: 1 });
+  assert.equal(retryAfterRefusal(k, refused("target_not_allowed"), { ...k, left: 0 }), null);
+  // Another session starts with a full budget.
+  assert.deepEqual(retryAfterRefusal(k, refused("target_not_allowed"), { host: "macbook2", target: "t1", left: 0 }), { ...k, left: MAX_WATCH_RETRIES });
 });
 
 // ---------- term frames (xterm.js screen) ----------

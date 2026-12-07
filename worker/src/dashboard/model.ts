@@ -411,6 +411,31 @@ export function watchPlan(
   return plan;
 }
 
+/** Watches retried for one selected session after `target_not_allowed` refusals. */
+export const MAX_WATCH_RETRIES = 3;
+
+export interface WatchRetry extends WatchKey {
+  /** Retries still allowed for this session. */
+  left: number;
+}
+
+/**
+ * A refused `watch` is retried only for `target_not_allowed`: a terminal created moments ago is still
+ * a shell to herdr-core (agent `zsh`) for a fraction of a second, so the host refuses it until
+ * `claude` is recognised. Retries for the same session share one budget; null means give up.
+ */
+export function retryAfterRefusal(key: WatchKey, r: ResultFrame, prev: WatchRetry | null): WatchRetry | null {
+  if (r.ok || r.error !== "target_not_allowed") return null;
+  const left = prev && prev.host === key.host && prev.target === key.target ? prev.left : MAX_WATCH_RETRIES;
+  return left > 0 ? { host: key.host, target: key.target, left } : null;
+}
+
+/** Retry now: the refused session is still selected, nothing is watched, and the host lists it. */
+export function shouldRetryWatch(retry: WatchRetry | null, selected: WatchKey | null, watching: WatchKey | null, listed: boolean): boolean {
+  if (!retry || retry.left <= 0 || watching !== null || !listed) return false;
+  return selected !== null && selected.host === retry.host && selected.target === retry.target;
+}
+
 // ---------- term frames ----------
 
 /** What the page has applied to its emulator: the last `seq` and the size it is set to. */

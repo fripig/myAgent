@@ -96,6 +96,8 @@ import {
   termBytes,
   view,
   watchPlan,
+  retryAfterRefusal,
+  shouldRetryWatch,
   type Feedback,
   type Group,
   type GroupBy,
@@ -104,6 +106,7 @@ import {
   type SortBy,
   type Row,
   type WatchKey,
+  type WatchRetry,
 } from "./model.ts";
 
 const PING_INTERVAL_MS = 30_000;
@@ -122,6 +125,10 @@ let screen: Screen | null = null;
 let termState: TermState | null = null;
 let watching: WatchKey | null = null;
 let renewTimer: ReturnType<typeof setInterval> | undefined;
+/** A refused watch of the selected session to try again once its host lists it (see `retryAfterRefusal`). */
+let watchRetry: WatchRetry | null = null;
+/** How long after a refusal to try again even if no list update arrives. */
+const WATCH_RETRY_MS = 1000;
 /** List grouping, sort and filters; all but the search text are kept in localStorage. */
 let opts: ListOptions = { ...parsePrefs(loadPrefs()), query: "" };
 const pending = new Map<string, { resolve: (r: ResultFrame) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -164,6 +171,7 @@ function connect() {
     }
     applyFrame(model, f);
     render();
+    retryWatch();
   };
   sock.onclose = () => {
     if (ws !== sock) return;
@@ -596,10 +604,26 @@ function setWatching(key: WatchKey | null) {
 
 async function sendWatch(key: WatchKey) {
   const r = await cmd(key.host, "watch", { target: key.target });
-  if (!r.ok && watching && watching.host === key.host && watching.target === key.target) {
-    setWatching(null);
-    showError(r);
+  if (r.ok) {
+    watchRetry = null;
+    return;
   }
+  if (watching && watching.host === key.host && watching.target === key.target) {
+    setWatching(null);
+    watchRetry = retryAfterRefusal(key, r, watchRetry);
+    // A session created moments ago is refused until its host recognises it: retry instead of erroring.
+    if (watchRetry) setTimeout(retryWatch, WATCH_RETRY_MS);
+    else showError(r);
+  }
+}
+
+/** Watch the selected session again after a `target_not_allowed` refusal, once its host lists it. */
+function retryWatch() {
+  const sel = selected ? { host: selected.host, target: selected.address } : null;
+  const listed = selected !== null && findRow(model, selected.host, selected.address) !== undefined;
+  if (!watchRetry || !shouldRetryWatch(watchRetry, sel, watching, listed)) return;
+  watchRetry = { ...watchRetry, left: watchRetry.left - 1 };
+  syncWatch();
 }
 
 /** Start or stop watching to match the selected session, page visibility and connection. */
@@ -790,6 +814,7 @@ function select(host: string, address: string) {
   issueView = null;
   spectraView = null;
   selected = { host, address };
+  watchRetry = null;
   syncWatch(); // stops watching the previous session and starts watching this one
   termState = null;
   screen?.term.reset();
