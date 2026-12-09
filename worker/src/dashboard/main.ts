@@ -53,6 +53,7 @@ import {
   type Choices,
   applyFrame,
   applyTermFrame,
+  recapAge,
   cellAt,
   clickEvents,
   mouseButton,
@@ -230,6 +231,23 @@ function cmd(
 
 // ---------- rendering ----------
 
+/** The recap text and its age; the text is set as text, never parsed as HTML. */
+function recapBlock(className: string, r: Pick<Row, "recap" | "recapAt">): HTMLElement {
+  const el = document.createElement("div");
+  el.className = className;
+  const text = document.createElement("span");
+  text.className = "recap-text";
+  text.textContent = r.recap ?? "";
+  el.append(text);
+  if (r.recapAt !== undefined) {
+    const age = document.createElement("span");
+    age.className = "recap-age";
+    age.textContent = recapAge(r.recapAt, Date.now());
+    el.append(" ", age);
+  }
+  return el;
+}
+
 function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   const li = document.createElement("li");
   if (!r.online) li.className = "stale";
@@ -251,6 +269,7 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   sub.className = "sub";
   sub.textContent = [showHost ? r.host : "", r.launcherLabel ?? "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
   b.append(top, sub);
+  if (r.recap) b.append(recapBlock("recap", r));
   b.onclick = () => select(r.host, r.address);
   li.append(b);
   return li;
@@ -429,6 +448,9 @@ function renderPanel() {
   const msg = $("p-msg");
   msg.hidden = !r?.statusMsg;
   msg.textContent = r?.statusMsg ?? "";
+  const recap = $("p-recap");
+  recap.hidden = !r?.recap;
+  recap.replaceChildren(...(r?.recap ? [recapBlock("panel-recap", r)] : []));
   $("p-offline").hidden = online;
   for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open, #spectra-open")) {
     el.disabled = !online;

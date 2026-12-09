@@ -22,6 +22,11 @@ try {
     const mobile = w < 900;
     const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, colorScheme: "dark", locale: "zh-TW" });
     const p = await ctx.newPage();
+    // A dialog means page text ran as script (a recap carries markup on purpose).
+    p.on("dialog", (d) => {
+      check(false, `${w}px: unexpected dialog "${d.message()}"`);
+      void d.dismiss();
+    });
     await p.goto(PAGE);
     await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
 
@@ -58,6 +63,33 @@ try {
     // Agent select in the create form: studio offers Claude Code and Codex; buildbox offers one option.
     await p.goto(PAGE);
     await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+
+    // Claude Code recaps: an extra line with its age, clamped to two lines, markup shown as text, full text in the panel.
+    const recapOf = (label) => p.locator("#groups .row", { hasText: label }).first().locator(".recap");
+    const short = await recapOf("acme-web / 2").innerText().catch(() => "");
+    check(short.includes("首頁圖片改成 lazy loading") && short.includes("12 分鐘前"), `${w}px: acme-web / 2 shows its recap and 12 分鐘前 (got "${short}")`);
+    check((await p.locator("#needs-list .row", { hasText: "acme-web / 1" }).locator(".recap").count()) === 0, `${w}px: a session without a recap has no recap line`);
+    const markup = await recapOf("infra / 1").evaluate((el) => ({ text: el.textContent, imgs: el.querySelectorAll("img").length })).catch(() => ({ text: "", imgs: -1 }));
+    check(markup.text.includes("<img src=x onerror=alert(1)>") && markup.imgs === 0, `${w}px: markup in a recap is shown as text (got ${JSON.stringify(markup)})`);
+    check(markup.text.includes("3 小時前"), `${w}px: infra / 1 recap reads 3 小時前`);
+    const clamp = await recapOf("mobile-app / 2").evaluate((el) => {
+      const text = el.querySelector(".recap-text");
+      const age = el.querySelector(".recap-age");
+      const lh = parseFloat(getComputedStyle(text).lineHeight);
+      const box = el.getBoundingClientRect();
+      const a = age?.getBoundingClientRect();
+      const ageVisible = Boolean(a && a.width > 0 && a.right <= box.right + 0.5 && a.bottom <= box.bottom + 0.5);
+      return { h: text.clientHeight, full: text.scrollHeight, lh, age: age?.textContent ?? "", ageVisible };
+    }).catch(() => ({ h: 0, full: 0, lh: 0, age: "", ageVisible: false }));
+    check(clamp.h > 0 && clamp.h <= Math.ceil(clamp.lh * 2) + 1 && clamp.full > clamp.h, `${w}px: a long recap is clamped to two lines (got ${JSON.stringify(clamp)})`);
+    check(clamp.age === "3 天前" && clamp.ageVisible, `${w}px: a clamped recap still shows its age (got ${JSON.stringify(clamp)})`);
+    await p.locator("#groups .row", { hasText: "mobile-app / 2" }).first().click();
+    const panel = await p.locator("#p-recap").innerText().catch(() => "");
+    check(panel.includes("等推播一起發") && panel.includes("3 天前"), `${w}px: the panel shows the whole recap and 3 天前 (got "${panel.slice(-40)}")`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}recap-${w}.png` });
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+
     const tagged = p.locator("#groups .row", { hasText: "購物車重構" }).filter({ hasText: "Codex" });
     check((await tagged.count()) === 1, `${w}px: tagged Codex session listed with its launcher label`);
     check((await tagged.locator(".pill").innerText().catch(() => "")) === "?", `${w}px: tagged Codex session shows status ?`);

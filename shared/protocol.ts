@@ -69,6 +69,8 @@ export const LIMITS = {
   pushEndpointMaxChars: 1024,
   /** How long a push service keeps an undelivered push (estimate: an hour-old "needs input" is still useful). */
   pushTtlSeconds: 3600,
+  /** Longest Claude Code recap kept on a terminal (measured: 588 recaps were at most 286 characters, 2026-12-09). */
+  maxRecapChars: 400,
 } as const;
 
 export type ErrorCode =
@@ -99,6 +101,10 @@ export interface Terminal {
   statusMsg?: string;
   /** Launcher id of a terminal tagged `csr.launcher=<id>` by `create` (non-Claude CLIs). */
   launcher?: string;
+  /** Latest Claude Code recap (`away_summary` transcript entry) of the session in this terminal, cleaned and cut to `LIMITS.maxRecapChars`. */
+  recap?: string;
+  /** When Claude Code wrote `recap`, epoch milliseconds. */
+  recapAt?: number;
 }
 
 export const MOUSE_KINDS = ["press", "release", "wheel-up", "wheel-down"] as const;

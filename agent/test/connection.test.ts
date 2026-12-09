@@ -8,6 +8,7 @@ import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import type { Attacher, AttachHandlers } from "../src/attach.ts";
 import type { StatusFrame } from "../../shared/protocol.ts";
 import { parseLaunchers, type LauncherSet } from "../src/launchers.ts";
+import type { RecapReader } from "../src/recap.ts";
 
 class FakeClock implements Clock {
   t = 0;
@@ -527,4 +528,172 @@ test("a status event keeps the launcher of a tagged terminal", () => {
   tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t70", data: { status: { state: "working" } } } }));
   assert.equal(frames.at(-1)?.terminal.launcher, "codex");
   assert.equal(frames.at(-1)?.terminal.name, "refactor");
+});
+
+// ---------- Claude Code recap in snapshots ----------
+
+/** A recap reader backed by a map from pid to recap, with the set of pids whose session file exists. */
+function fakeRecaps(byPid: Map<number, { recap: string; recapAt: number }>, sessions: Set<number> = new Set(byPid.keys())) {
+  const calls = { read: [] as number[] };
+  const reader: RecapReader = {
+    read: async (pid) => (calls.read.push(pid), byPid.get(pid)),
+    hasSession: async (pid) => sessions.has(pid),
+  };
+  return { reader, calls };
+}
+
+async function snapshotsWith(hc: Hc, recap: RecapReader, launchers?: LauncherSet) {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    launchers,
+    recap,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    attacher: noAttacher,
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  };
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  await flush();
+  const snaps = () => sent.filter((f) => f.type === "snapshot") as { terminals: Record<string, unknown>[] }[];
+  const next = async () => {
+    clock.advance(60_000);
+    await flush();
+  };
+  return { agent, snaps, next };
+}
+
+test("Claude Code recap in snapshots: a Claude Code terminal carries its recap, a tagged launcher terminal never does", async () => {
+  const set = parseLaunchers({
+    launchers: [
+      { id: "claude", label: "Claude Code", argv: ["claude"] },
+      { id: "codex", label: "Codex", argv: ["codex"] },
+    ],
+  });
+  const t3m = { address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 19 };
+  const t70 = { address: "t70", agent: null, cwd: "/a", state: "live", status: null, turn: 0 };
+  const pids: Record<string, number> = { t3m: 68637, t70: 70000 };
+  const hc = {
+    ls: async () => [t3m, t70],
+    lsTagged: async (id: string) => (id === "codex" ? [t70] : []),
+    get: async (t: string) => ({ address: t, foreground: { pid: pids[t] }, labels: {} }),
+  } as unknown as Hc;
+  const { reader } = fakeRecaps(
+    new Map([
+      [68637, { recap: "目標是清理 Spectra change。", recapAt: 1796474690980 }],
+      [70000, { recap: "not a Claude session", recapAt: 1 }],
+    ]),
+  );
+  const { agent, snaps } = await snapshotsWith(hc, reader, set);
+  agent.stop();
+  const terms = snaps()[0]!.terminals;
+  const byAddr = (a: string) => terms.find((t) => t.address === a)!;
+  assert.equal(byAddr("t3m").recap, "目標是清理 Spectra change。");
+  assert.equal(byAddr("t3m").recapAt, 1796474690980);
+  assert.equal(byAddr("t70").recap, undefined);
+  assert.equal(byAddr("t70").recapAt, undefined);
+});
+
+test("No recap is not an error: the snapshot is sent without recap fields", async () => {
+  const hc = {
+    ls: async () => [{ address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status: "idle", turn: 0 }],
+    get: async (t: string) => ({ address: t, foreground: { pid: 68637 } }),
+  } as unknown as Hc;
+  const { agent, snaps } = await snapshotsWith(hc, fakeRecaps(new Map()).reader);
+  agent.stop();
+  assert.equal(snaps().length, 1);
+  const t = snaps()[0]!.terminals[0]!;
+  assert.ok(!("recap" in t) && !("recapAt" in t), JSON.stringify(t));
+});
+
+test("No recap is not an error: a failing hc get or a missing foreground pid gives no recap", async () => {
+  const gets = [async () => Promise.reject(new Error("hc failed")), async (t: string) => ({ address: t, foreground: null })];
+  for (const get of gets) {
+    const hc = {
+      ls: async () => [{ address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status: "idle", turn: 0 }],
+      get,
+    } as unknown as Hc;
+    const { reader, calls } = fakeRecaps(new Map([[68637, { recap: "R", recapAt: 1 }]]));
+    const { agent, snaps } = await snapshotsWith(hc, reader);
+    agent.stop();
+    assert.equal(snaps().length, 1);
+    assert.equal(snaps()[0]!.terminals[0]!.recap, undefined);
+    assert.deepEqual(calls.read, []);
+  }
+});
+
+test("New recap reaches the hub with the next snapshot, and the pid is looked up again only when its session file is gone", async () => {
+  let gets = 0;
+  let pid = 68637;
+  const hc = {
+    ls: async () => [{ address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 3 }],
+    get: async (t: string) => (gets++, { address: t, foreground: { pid } }),
+  } as unknown as Hc;
+  const byPid = new Map<number, { recap: string; recapAt: number }>();
+  const sessions = new Set([68637]);
+  const { reader } = fakeRecaps(byPid, sessions);
+  const { agent, snaps, next } = await snapshotsWith(hc, reader);
+  assert.equal(snaps().length, 1);
+  assert.equal(snaps()[0]!.terminals[0]!.recap, undefined);
+  assert.equal(gets, 1);
+
+  await next();
+  assert.equal(snaps().length, 1, "nothing changed: no snapshot");
+  assert.equal(gets, 1, "the cached pid is reused while its session file exists");
+
+  byPid.set(68637, { recap: "下一步請你決定。", recapAt: 1000 });
+  await next();
+  assert.equal(snaps().length, 2, "a new recap alone sends the snapshot");
+  assert.equal(snaps()[1]!.terminals[0]!.recap, "下一步請你決定。");
+  assert.equal(snaps()[1]!.terminals[0]!.recapAt, 1000);
+
+  // Claude Code restarted in the same terminal: the old session file is gone, a new pid runs.
+  sessions.delete(68637);
+  pid = 70001;
+  sessions.add(70001);
+  byPid.set(70001, { recap: "新的 session", recapAt: 2000 });
+  await next();
+  assert.equal(gets, 2, "hc get runs again once the cached pid has no session file");
+  assert.equal(snaps().at(-1)!.terminals[0]!.recap, "新的 session");
+  agent.stop();
+});
+
+test("Status event keeps the recap, and a recap alone sends no status frame", () => {
+  const frames: StatusFrame[] = [];
+  const clock = new FakeClock();
+  const tracker = new StatusTracker((f) => frames.push(f), () => {}, clock);
+  tracker.setSnapshot([{ address: "t3m", agent: "claude-code", state: "live", status: "done", recap: "R", recapAt: 1000 }]);
+  clock.advance(1000);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t3m", data: { status: { state: "working" } } } }));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]!.terminal.status, "working");
+  assert.equal(frames[0]!.terminal.recap, "R");
+  assert.equal(frames[0]!.terminal.recapAt, 1000);
+});
+
+test("toTerminal keeps recap fields only when they are well formed", () => {
+  const tracker = new StatusTracker(() => {}, () => {});
+  const snap = tracker.setSnapshot([
+    { address: "a", agent: "claude-code", state: "live", recap: "R", recapAt: 5 },
+    { address: "b", agent: "claude-code", state: "live", recap: "", recapAt: 5 },
+    { address: "c", agent: "claude-code", state: "live", recap: "R", recapAt: Number.NaN },
+    { address: "d", agent: "claude-code", state: "live", recap: 7, recapAt: 5 },
+  ]);
+  const t = (a: string) => snap.terminals.find((x) => x.address === a)!;
+  assert.deepEqual([t("a").recap, t("a").recapAt], ["R", 5]);
+  for (const a of ["b", "c", "d"]) assert.ok(!("recap" in t(a)) && !("recapAt" in t(a)), a);
 });

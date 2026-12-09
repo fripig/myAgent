@@ -8,6 +8,7 @@ import { createHc, execRunner, spawnEvents } from "./hc.ts";
 import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
 import { parseLaunchers, type LauncherSet } from "./launchers.ts";
+import { createRecapReader } from "./recap.ts";
 import { AGENT_VERSION, startupLine } from "./version.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
@@ -68,6 +69,7 @@ const agent = new Agent({
   startEvents: () => eventsFromChild(spawnEvents(hcPath)),
   issues: { tool: createTool(execProcessRunner()) },
   launchers,
+  recap: createRecapReader(homedir()),
 });
 agent.start();
 

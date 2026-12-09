@@ -37,6 +37,11 @@ export function toTerminal(r: HcTerminalRecord): Terminal {
   if (name) t.name = name;
   const launcher = str(r.launcher);
   if (launcher) t.launcher = launcher;
+  const recap = str(r.recap);
+  if (recap && typeof r.recapAt === "number" && Number.isFinite(r.recapAt)) {
+    t.recap = recap;
+    t.recapAt = r.recapAt;
+  }
   applyStatus(t, r.status);
   return t;
 }

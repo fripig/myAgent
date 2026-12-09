@@ -53,6 +53,10 @@ export interface Row {
   label: string;
   status: string;
   statusMsg?: string;
+  /** Latest Claude Code recap of the session, as the host agent sent it. */
+  recap?: string;
+  /** When `recap` was written, epoch ms. */
+  recapAt?: number;
   /** Label of the launcher that started a tagged (non-Claude) session. */
   launcherLabel?: string;
   online: boolean;
@@ -96,6 +100,16 @@ export interface View {
   hostStates: { host: string; online: boolean }[];
   shown: number;
   total: number;
+}
+
+/** How long ago a recap was written: 剛剛, N 分鐘前, N 小時前 or N 天前 (N rounded down; a future time reads 剛剛). */
+export function recapAge(recapAt: number, now: number): string {
+  const minutes = Math.floor((now - recapAt) / 60_000);
+  if (minutes < 1) return "剛剛";
+  if (minutes < 60) return `${minutes} 分鐘前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小時前`;
+  return `${Math.floor(hours / 24)} 天前`;
 }
 
 /** Herdr workspace: `where` before the first " / ", else `name`, else the last `cwd` segment, else the address. */
@@ -169,6 +183,10 @@ function allRows(m: Model): Row[] {
         workspace: workspaceOf(t),
       };
       if (t.statusMsg) row.statusMsg = t.statusMsg;
+      if (typeof t.recap === "string" && t.recap !== "") {
+        row.recap = t.recap;
+        if (typeof t.recapAt === "number" && Number.isFinite(t.recapAt)) row.recapAt = t.recapAt;
+      }
       if (t.launcher) row.launcherLabel = h.launchers.find((l) => l.id === t.launcher)?.label ?? t.launcher;
       rows.push(row);
     }

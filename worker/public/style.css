@@ -134,6 +134,12 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
   #panel #refresh { margin-left: auto; }
 }
 .ghost { background: none; border: 0; font-size: 18px; padding: 4px 8px; cursor: pointer; color: var(--muted); }
+/* Only the text is clamped; the age stays visible beside its last line. */
+.row .recap { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.4; display: flex; align-items: flex-end; gap: 6px; }
+.row .recap-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; }
+.row .recap-age { flex: none; }
+.recap-age { opacity: 0.75; white-space: nowrap; }
+.panel-recap { margin: 0; padding: 8px 12px; color: var(--muted); font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
 .status-msg { margin: 0; padding: 8px 12px; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
 .offline-note { margin: 0; padding: 8px 12px; color: var(--danger); font-size: 13px; }
 .screen {

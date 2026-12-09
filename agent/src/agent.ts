@@ -13,6 +13,7 @@ import { Backoff, BACKOFF_RESET_AFTER_MS } from "./backoff.ts";
 import type { Hc, HcTerminalRecord } from "./hc.ts";
 import { StatusTracker, realClock, type Clock } from "./status.ts";
 import { isLocal } from "./terminals.ts";
+import type { RecapReader } from "./recap.ts";
 
 export const SNAPSHOT_INTERVAL_MS = 60_000;
 export const EVENTS_RESTART_MS = 2000;
@@ -57,6 +58,8 @@ export interface AgentDeps {
   issues?: IssueDeps;
   /** Launch options from the config; default: the built-in Claude Code only. */
   launchers?: LauncherSet;
+  /** Reads Claude Code recaps for snapshots; without it no terminal carries a recap. */
+  recap?: RecapReader;
   clock?: Clock;
   backoff?: Backoff;
   log?: (msg: string) => void;
@@ -84,6 +87,8 @@ export class Agent {
    * (new connection, or a status frame changed it). An unchanged periodic snapshot is not re-sent.
    */
   private lastSnapshotKey: string | null = null;
+  /** Foreground pid of each Claude Code terminal, kept while Claude Code's session file for it exists. */
+  private recapPids = new Map<string, number>();
   private stopped = false;
   readonly tracker: StatusTracker;
   private readonly clock: Clock;
@@ -249,12 +254,40 @@ export class Agent {
       this.log(`snapshot failed: ${String(err)}`);
       return;
     }
+    records = await this.withRecaps(records);
     const snap = { ...this.tracker.setSnapshot(records), launchers: launcherInfo(this.launchers), defaultLauncher: this.launchers.defaultLauncher };
     const key = JSON.stringify(snap.terminals);
     if (key === this.lastSnapshotKey) return;
     if (!this.ws || this.ws.readyState !== OPEN) return;
     this.lastSnapshotKey = key;
     this.sendFrame(snap);
+  }
+
+  /** Attach each Claude Code terminal's latest recap; any failure leaves that terminal without one. */
+  private async withRecaps(records: HcTerminalRecord[]): Promise<HcTerminalRecord[]> {
+    const reader = this.deps.recap;
+    if (!reader) return records;
+    const live = new Set(records.map((r) => r.address));
+    for (const a of this.recapPids.keys()) if (!live.has(a)) this.recapPids.delete(a);
+    return Promise.all(
+      records.map(async (r) => {
+        if (r.agent !== "claude-code" || r.launcher !== undefined) return r;
+        try {
+          let pid = this.recapPids.get(r.address);
+          if (pid === undefined || !(await reader.hasSession(pid))) {
+            this.recapPids.delete(r.address);
+            const fg = (await this.deps.hc.get(r.address)).foreground as { pid?: unknown } | null | undefined;
+            if (typeof fg?.pid !== "number") return r;
+            pid = fg.pid;
+            this.recapPids.set(r.address, pid);
+          }
+          const recap = await reader.read(pid);
+          return recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+        } catch {
+          return r;
+        }
+      }),
+    );
   }
 
   private scheduleRefresh(): void {

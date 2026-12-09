@@ -120,12 +120,15 @@ function paint(lines) {
 
 // ---- hosts ----------------------------------------------------------------------------------
 const t = (address, where, status, turn, cwd, extra = {}) => ({ address, agent: "claude-code", cwd: `${HOME}/${cwd}`, state: "live", status, turn, where, ...extra });
+// Claude Code recaps, as a host agent reads them from the session transcript; recapAt is relative to start-up.
+const MIN = 60_000;
+const recap = (text, agoMs) => ({ recap: text, recapAt: Date.now() - agoMs });
 
 const hosts = {
   studio: {
     terms: [
       t("t1", "acme-web / 1", "blocked", 12, "acme-web", { statusKind: "permission", statusMsg: "Bash: npm test -- cart" }),
-      t("t2", "acme-web / 2", "working", 5, "acme-web"),
+      t("t2", "acme-web / 2", "working", 5, "acme-web", recap("首頁圖片改成 lazy loading 已完成，剩商品列表頁。下一步請你確認縮圖要不要一起改。", 12 * MIN)),
       t("t3", "docs-site / 1", "idle", 3, "docs-site"),
       // Started by the codex launcher: herdr-core reports no agent or status, only the csr.launcher tag.
       t("t7", "acme-web / 購物車重構", "", 0, "acme-web", { agent: "", launcher: "codex", name: "購物車重構" }),
@@ -141,14 +144,25 @@ const hosts = {
   laptop: {
     terms: [
       t("t1", "mobile-app / 1", "blocked", 8, "mobile-app", { statusKind: "question", statusMsg: "要用哪一套推播服務？" }),
-      t("t2", "mobile-app / 2", "done", 21, "mobile-app"),
+      t(
+        "t2",
+        "mobile-app / 2",
+        "done",
+        21,
+        "mobile-app",
+        recap(
+          "目標是整理 2.4 版的 release note：已把 38 個合併的 PR 分成新功能、修正與內部調整三類，並補上每項的使用者可見說明，草稿放在 docs/release/2.4.md。還沒處理的是推播相關的三個 PR，它們的行為要等推播服務選定後才能寫清楚。下一步請你決定要先發不含推播的版本，還是等推播一起發。",
+          3 * 24 * 60 * MIN + 5 * MIN,
+        ),
+      ),
       t("t5", "api-gateway / 1", "working", 7, "api-gateway"),
     ],
     screen: { t1: "mobile-question", t2: ["generic", "~/code/mobile-app", "整理 release note"], t5: ["generic", "~/code/api-gateway", "加上 rate limit 的監控"] },
   },
   buildbox: {
     // t3 puts acme-web on two hosts, so the create form shows a host select (buildbox offers one launch option).
-    terms: [t("t1", "infra / 1", "idle", 2, "infra"), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
+    // The infra recap carries markup on purpose: check.mjs asserts it is shown as text.
+    terms: [t("t1", "infra / 1", "idle", 2, "infra", recap("terraform plan 有 3 筆變更，其中一筆說明含 <img src=x onerror=alert(1)>，等你確認後再 apply。", 3 * 60 * MIN + 10 * MIN)), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
     screen: { t3: ["generic", "~/code/acme-web", "修好 CI 的快取設定"], t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
   },
 };
