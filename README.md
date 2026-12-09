@@ -120,6 +120,15 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
   - 已封存的 change 沒有指令按鈕。
 - 按「重新整理」才會重新讀取，不會自動更新。
 
+### 通知（選用）
+
+session 進入「需要輸入」並維持 30 秒時，推播通知到手機或電腦；30 秒內回答掉的不會推。點通知會打開那個 session。
+
+- 網頁可以「加入主畫面」，像 App 一樣打開。iPhone 一定要加入主畫面才收得到推播。
+- 頁首的「開啟通知」逐台裝置開啟；「測試」送一則測試通知到這台裝置。
+- 通知只寫 session 名稱與主機，不含授權內容、路徑或畫面文字。
+- 要先產生推播金鑰並設定 Worker，見 [`docs/setup.md`](docs/setup.md) 的「手機通知（選用）」。沒設定時不會出現開關。
+
 ## 安全模型
 
 ### 認證
@@ -204,6 +213,7 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 - **以 `bypassPermissions`（或其他自動允許模式）執行的 session，可以完全透過 prompt 操控。** 能通過 Access 的人送出的 prompt，可能讓 Claude 在那台電腦上直接執行指令，不會跳出授權詢問。不想被遠端驅動的 session，不要用這類模式啟動。
 - **能通過 Access 的人可以看到你在這些 repo 被指派的 issue 標題**，因為 agent 用主機上 `gh`／`glab` 的登入身分讀取。
 - **能通過 Access 的人可以讀 session 所在 repo 裡 Spectra change 資料夾內的所有 `.md`**，包括暫存（parked）中的草稿。
+- **開啟通知後，session 名稱與主機名稱會出現在鎖定畫面**，並經過 Apple 或 Google 的推播服務。傳輸內容有加密，推播服務看不到；但看得到你手機螢幕的人看得到。session 名稱裡不要放不想被看到的資訊。
 - **service token 放在每台電腦的 `~/.config/claude-session-remote/`**，權限是 600。拿到它的人只能連 `/agent`，而且還需要該主機的 bearer token。
 - **service token 會到期**（建立時選的期限，建議一年）。到期前要在 Zero Trust 輪替，並在每台電腦更新設定（見 `docs/setup.md` 的「回復與停用」）。
 

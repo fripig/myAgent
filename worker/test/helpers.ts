@@ -1,4 +1,5 @@
-import { SELF } from "cloudflare:test";
+import { SELF, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { jwksCache } from "../src/access.ts";
 
 export const TEAM = "test.cloudflareaccess.com";
@@ -91,4 +92,10 @@ export async function connectAgent(token: string): Promise<Client> {
   });
   if (res.status !== 101 || !res.webSocket) throw new Error(`agent connect ${res.status}`);
   return wrap(res.webSocket);
+}
+
+/** Read the hub Durable Object's storage entries under `prefix`, as stored. */
+export async function hubStorage(prefix: string): Promise<Map<string, unknown>> {
+  const stub = env.HUB.get(env.HUB.idFromName("hub"));
+  return runInDurableObject(stub, async (_obj: unknown, state: DurableObjectState) => state.storage.list({ prefix }));
 }

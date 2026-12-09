@@ -24,8 +24,13 @@
     // Left empty, the Worker answers 403 to everything (fail closed), so a first deploy is safe.
     // Fill in after creating your Access application: "<team>.cloudflareaccess.com" and the application's AUD tag.
     "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "",
+    // Optional push notifications (see docs/setup.md). Left empty, push stays off and the page shows no toggle.
+    "VAPID_PUBLIC_KEY": "",
+    // "mailto:you@example.com" or an https URL the push services may contact.
+    "VAPID_SUBJECT": ""
   },
   // Secret, not a var: AGENT_TOKENS = {"<host id>":"<token>", ...} (npx wrangler secret put AGENT_TOKENS)
+  // Secret, not a var, only for push: VAPID_PRIVATE_KEY (npx wrangler secret put VAPID_PRIVATE_KEY)
   "observability": { "enabled": true }
 }

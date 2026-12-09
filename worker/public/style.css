@@ -42,6 +42,13 @@ button, textarea { font: inherit; color: inherit; }
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .bar h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.push { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 12px; font-size: 12px; color: var(--muted); }
+.push[hidden] { display: none; }
+.push[data-state="on"] #push-label { color: var(--ok); }
+.push-btn { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 12px; cursor: pointer; }
+.push-btn[hidden] { display: none; }
+.push-error { color: var(--danger); }
+.push-error:empty { display: none; }
 .conn { font-size: 12px; color: var(--muted); }
 .conn::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: middle; }
 .conn[data-state="open"]::before { background: var(--ok); }

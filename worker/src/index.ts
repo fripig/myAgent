@@ -12,6 +12,12 @@ export interface Env {
   ACCESS_AUD: string;
   /** Secret: JSON object mapping host id to that host agent's bearer token. */
   AGENT_TOKENS: string;
+  /** Web Push: base64url uncompressed P-256 public key. Push is off unless all three VAPID values are set. */
+  VAPID_PUBLIC_KEY?: string;
+  /** Web Push: `mailto:` or `https:` contact the push services may use. */
+  VAPID_SUBJECT?: string;
+  /** Secret: base64url 32-byte P-256 private scalar matching VAPID_PUBLIC_KEY. */
+  VAPID_PRIVATE_KEY?: string;
   /** "1" only in .dev.vars for `wrangler dev`; never set in deployed configuration. */
   DEV_SKIP_ACCESS?: string;
 }

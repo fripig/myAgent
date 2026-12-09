@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#101418" />
     <title>Claude sessions</title>
+    <!-- Browsers fetch manifests without cookies unless asked; Access would answer 403. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <meta name="apple-mobile-web-app-title" content="Claude" />
     <link rel="stylesheet" href="/app.css" />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
@@ -12,6 +16,13 @@
   <body>
     <header class="bar">
       <h1>Claude sessions</h1>
+      <span id="push" class="push" hidden>
+        <span id="push-label"></span>
+        <button id="push-on" type="button" class="push-btn" hidden>開啟通知</button>
+        <button id="push-test" type="button" class="push-btn" hidden>測試</button>
+        <button id="push-off" type="button" class="push-btn" hidden>關閉</button>
+        <span id="push-error" class="push-error" role="status"></span>
+      </span>
       <span id="conn" class="conn" data-state="connecting">連線中</span>
     </header>
 

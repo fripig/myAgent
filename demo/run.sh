@@ -23,6 +23,10 @@ URL="http://127.0.0.1:$PORT/"
 export DEMO_URL="$URL"
 mkdir -p "$OUT"
 
+# A VAPID key pair for the demo only (fictional; never deploy it), so the page shows the notification control.
+DEMO_VAPID_PUBLIC="BK-uFzGS6HwP3jJhhv3sPnBMb56-ZY_g9j6I6wArb7dsHD65YUhCz9mGmpx0HHmvxkqqrIZuvF3nLevll8qbyu0"
+DEMO_VAPID_PRIVATE="CudqRVsemPHgwbuK-ZY_tF1aKea2kaXF4hrsQ221j6g"
+
 TOKENS='{"studio":"demo-studio-token-0000000000000000000000","laptop":"demo-laptop-token-0000000000000000000000","buildbox":"demo-buildbox-token-000000000000000000000"}'
 
 say() { echo "==> $*"; }
@@ -49,7 +53,8 @@ say "building the dashboard bundle"
 
 say "starting wrangler dev on $URL (log: demo/out/wrangler.log)"
 (cd "$ROOT/worker" && exec npx wrangler dev --config wrangler.example.jsonc --ip 127.0.0.1 --port "$PORT" \
-  --persist-to "$DEMO/.state" --var "DEV_SKIP_ACCESS:1" --var "AGENT_TOKENS:$TOKENS") >"$OUT/wrangler.log" 2>&1 &
+  --persist-to "$DEMO/.state" --var "DEV_SKIP_ACCESS:1" --var "AGENT_TOKENS:$TOKENS" \
+  --var "VAPID_PUBLIC_KEY:$DEMO_VAPID_PUBLIC" --var "VAPID_PRIVATE_KEY:$DEMO_VAPID_PRIVATE" --var "VAPID_SUBJECT:mailto:demo@example.com") >"$OUT/wrangler.log" 2>&1 &
 WRANGLER_PID=$!
 for _ in $(seq 1 60); do
   curl -s -o /dev/null "$URL" 2>/dev/null && break

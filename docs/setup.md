@@ -268,6 +268,45 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
   - 不在 login shell `PATH` 裡的程式（例如裝在 nvm 底下的 `gemini`），`argv` 第一個要寫絕對路徑，不然開了會馬上結束。這只適用於非 Claude 的 CLI。
 - **從 issue 開 session（▶）**：一律用 Claude Code，因為只有 Claude 能帶入讀 issue 的第一句 prompt。
 
+## 手機通知（選用）
+
+session 進入「需要輸入」並維持 30 秒時，網頁可以推播通知到手機或電腦。30 秒內回答掉的不會推。通知只寫 session 名稱與主機，不含授權內容或畫面文字。
+
+沒設定時一切照舊：網頁不會出現通知開關，Worker 也不會送任何推播。
+
+1. 產生一組推播金鑰（VAPID）。私鑰寫進權限 600 的檔案，再存成 Worker secret；畫面上只印出公鑰：
+
+   ```sh
+   umask 077
+   mkdir -p ~/.config/claude-session-remote
+   K=~/.config/claude-session-remote/vapid-private.txt
+   node -e '
+     const { privateKey } = require("crypto").generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+     const j = privateKey.export({ format: "jwk" });
+     require("fs").writeFileSync(process.argv[1], j.d, { mode: 0o600 });
+     const pub = Buffer.concat([Buffer.from([4]), Buffer.from(j.x, "base64url"), Buffer.from(j.y, "base64url")]);
+     console.log(pub.toString("base64url"));
+   ' "$K"
+   cd worker && npx wrangler secret put VAPID_PRIVATE_KEY < "$K"
+   ```
+
+   私鑰也存一份到密碼管理器。換掉金鑰後，每台裝置都要重新開啟通知。
+
+2. 在 `worker/wrangler.jsonc` 的 `vars` 填上：
+   - `VAPID_PUBLIC_KEY`：上一步印出的公鑰。
+   - `VAPID_SUBJECT`：`mailto:` 加你的信箱，或一個 https 網址。推播服務（Apple、Google）遇到問題時會用它聯絡你。
+
+3. 重新部署：`npm run deploy`。
+
+4. 在每台裝置打開網頁，按頁首的「開啟通知」，允許通知，再按「測試」確認收得到。
+   - **iPhone／iPad**：Safari 只讓「加入主畫面」的網頁收推播（iOS 16.4 以上）。先在 Safari 按分享 →「加入主畫面」，再從主畫面的圖示打開，頁首才會出現「開啟通知」。直接在 Safari 裡開，會顯示「通知：未支援 · 請先加入主畫面」。
+   - **Access 登入過期**：從主畫面打開時，Access 可能要你在那個視窗裡重新登入。登入後就回到網頁。
+   - 頁首顯示「通知已被瀏覽器封鎖」時，要到瀏覽器或系統設定裡，允許這個網站的通知。
+
+- **點通知**：打開網頁並切到那個 session。網頁已經開著時，直接切過去。
+- **上限**：最多 20 台裝置。推播服務回報某台裝置的訂閱已失效（HTTP 404 或 410）時，Worker 會自動刪掉它。
+- **關掉**：在那台裝置按「關閉」。要讓所有裝置都停止，見「[回復與停用](#回復與停用)」。
+
 ## 新增一台電腦
 
 1. 在 `agent-tokens.json` 加上新主機和一組新 token（`openssl rand -hex 32`），再把**包含所有主機**的完整 JSON 存回去：`npx wrangler secret put AGENT_TOKENS < ~/.config/claude-session-remote/agent-tokens.json`。
@@ -300,6 +339,7 @@ demo/run.sh check                            # 網頁在手機與桌面寬度的
   - 在每台電腦執行 `agent/scripts/install.sh --uninstall`；
   - 在 Zero Trust 撤銷 service token，所有 agent 都會連不上；
   - 把 `AGENT_TOKENS` 換成新值，舊 token 會被拒絕。
+- **停止所有推播**：把 `wrangler.jsonc` 的 `VAPID_PUBLIC_KEY` 清空後重新部署，或 `npx wrangler secret delete VAPID_PRIVATE_KEY`。網頁的通知開關會消失，Worker 不再送推播。
 - **回到前一版 Worker**：`cd worker && npx wrangler rollback`，或在 dashboard 的 Deployments 選前一版。
 - **service token 到期前**（建立時選的期限）：在 Zero Trust 建一組新的，在每台電腦跑 `agent/scripts/install.sh --reconfigure`，再把 `host-agents` policy 換成新 token，最後刪掉舊的。
 - **完全移除**：

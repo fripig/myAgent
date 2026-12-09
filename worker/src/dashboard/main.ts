@@ -16,6 +16,8 @@ import {
   type TermFrame,
 } from "../../../shared/protocol.ts";
 import { createScreen, type Screen } from "./screen.ts";
+import { createPushControl } from "./push.ts";
+import { sessionFromQuery, type OpenSessionMessage } from "./notify.ts";
 import { asIssuesData, groupIssues, issueSessionName, issuesHeader, sessionsForIssue } from "./issues.ts";
 import {
   asSpectraData,
@@ -132,6 +134,10 @@ const WATCH_RETRY_MS = 1000;
 /** List grouping, sort and filters; all but the search text are kept in localStorage. */
 let opts: ListOptions = { ...parsePrefs(loadPrefs()), query: "" };
 const pending = new Map<string, { resolve: (r: ResultFrame) => void; timer: ReturnType<typeof setTimeout> }>();
+/** The header's notification control; frames go out only while the socket is open. */
+const push = createPushControl((frame) => {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+});
 
 // ---------- connection ----------
 
@@ -160,6 +166,14 @@ function connect() {
       onTerm(f);
       return;
     }
+    if (f.type === "push-config") {
+      push.onConfig(f.publicKey);
+      return;
+    }
+    if (f.type === "push-state") {
+      push.onState(f.endpoint, f.subscribed, f.error);
+      return;
+    }
     if (f.type === "result") {
       const p = pending.get(f.id);
       if (p) {
@@ -172,6 +186,7 @@ function connect() {
     applyFrame(model, f);
     render();
     retryWatch();
+    openRequested();
   };
   sock.onclose = () => {
     if (ws !== sock) return;
@@ -179,6 +194,7 @@ function connect() {
     clearInterval(pingTimer);
     // Leases are tied to this socket's identity; a new socket watches again on open.
     setWatching(null);
+    push.onDisconnect();
     setConn("closed");
     render();
     setTimeout(connect, reconnectDelay(attempt++));
@@ -808,6 +824,18 @@ function onTerm(f: TermFrame) {
     renderAnswer();
   });
   termState = step.next;
+}
+
+/** A session a notification asked to open, selected once its host lists it. */
+let openRequest = sessionFromQuery(location.search);
+
+function openRequested() {
+  if (!openRequest || !findRow(model, openRequest.host, openRequest.address)) return;
+  const { host, address } = openRequest;
+  openRequest = null;
+  select(host, address);
+  // Dropped only once the session is open: a reload before its host is listed still opens it.
+  if (sessionFromQuery(location.search)) history.replaceState(null, "", location.pathname);
 }
 
 function select(host: string, address: string) {
@@ -1684,3 +1712,14 @@ function wire() {
 wire();
 render();
 connect();
+// Only for push notifications and installation; the worker caches nothing.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+  // A tapped notification while this window is open: switch to its session without reloading.
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const m = e.data as Partial<OpenSessionMessage> | null;
+    if (m?.type !== "open-session" || typeof m.host !== "string" || typeof m.address !== "string") return;
+    openRequest = { host: m.host, address: m.address };
+    openRequested();
+  });
+}

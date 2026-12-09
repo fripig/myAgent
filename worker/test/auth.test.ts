@@ -159,3 +159,46 @@ describe("Host agent connection requires a per-host bearer token", () => {
     ).toBe(426);
   });
 });
+
+describe("Installable as a home-screen app", () => {
+  it("Manifest fetched through Access: 200 with the declared fields, 403 without a JWT", async () => {
+    const res = await SELF.fetch("https://hub.test/manifest.webmanifest", { headers: { "Cf-Access-Jwt-Assertion": await makeJwt() } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      name: "Claude sessions",
+      short_name: "Claude",
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+      background_color: "#101418",
+      theme_color: "#101418",
+      icons: expect.arrayContaining([
+        expect.objectContaining({ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }),
+        expect.objectContaining({ src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" }),
+      ]),
+    });
+    const denied = await SELF.fetch("https://hub.test/manifest.webmanifest");
+    await denied.arrayBuffer();
+    expect(denied.status).toBe(403);
+  });
+
+  it("icons are served as PNG through Access", async () => {
+    for (const size of [180, 192, 512]) {
+      const res = await SELF.fetch(`https://hub.test/icons/icon-${size}.png`, { headers: { "Cf-Access-Jwt-Assertion": await makeJwt() } });
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(res.status, String(size)).toBe(200);
+      expect(res.headers.get("Content-Type"), String(size)).toBe("image/png");
+      // PNG signature, then IHDR width and height.
+      expect([...bytes.subarray(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
+      const view = new DataView(bytes.buffer, bytes.byteOffset);
+      expect([view.getUint32(16), view.getUint32(20)], String(size)).toEqual([size, size]);
+    }
+  });
+
+  it("the page links the manifest with credentials and the apple-touch-icon", async () => {
+    const res = await SELF.fetch("https://hub.test/", { headers: { "Cf-Access-Jwt-Assertion": await makeJwt() } });
+    const html = await res.text();
+    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />');
+    expect(html).toContain('<link rel="apple-touch-icon" href="/icons/icon-180.png" />');
+  });
+});

@@ -2,12 +2,68 @@
 // all through the WebSocket Hibernation API so idle connections cost no duration.
 
 import { DurableObject } from "cloudflare:workers";
-import { parseFrame, type AgentFrame, type CmdFrame, type ResultFrame, type SnapshotFrame, type StatusFrame, type TermFrame } from "../../shared/protocol.ts";
+import {
+  LIMITS,
+  parseFrame,
+  type AgentFrame,
+  type CmdFrame,
+  type PushConfigFrame,
+  type PushError,
+  type PushPayload,
+  type PushStateFrame,
+  type PushSubscribeFrame,
+  type PushTestFrame,
+  type PushUnsubscribeFrame,
+  type ResultFrame,
+  type SnapshotFrame,
+  type StatusFrame,
+  type Terminal,
+  type TermFrame,
+  terminalLabel,
+} from "../../shared/protocol.ts";
 import type { Env } from "./index.ts";
+import { PUSH_CONFIG_ERROR, b64urlDecode, sendPush, type PushTarget, type Vapid } from "./webpush.ts";
 
 type Attachment = { role: "ui"; id: string } | { role: "agent"; host: string };
 
 const SNAP_PREFIX = "snap:";
+const SUB_PREFIX = "sub:";
+const PENDING_PREFIX = "pending:";
+/** The label of a test push; the service worker shows it with a fixed body. */
+const TEST_PUSH_LABEL = "測試通知";
+
+/** `pending:<host>\u0000<address>`: the NUL keeps one host's prefix from matching another's. */
+const pendingKey = (host: string, address: string) => `${PENDING_PREFIX}${host}\u0000${address}`;
+
+interface PendingPush {
+  host: string;
+  address: string;
+  due: number;
+}
+
+interface StoredSubscription extends PushTarget {
+  createdAt: number;
+}
+
+/** A subscription the hub will store and later POST to, or null when any part is malformed. */
+function validSubscription(s: unknown): PushTarget | null {
+  if (typeof s !== "object" || s === null) return null;
+  const { endpoint, keys } = s as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+  if (typeof endpoint !== "string" || endpoint.length > LIMITS.pushEndpointMaxChars) return null;
+  try {
+    if (new URL(endpoint).protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
+  const { p256dh, auth } = keys ?? {};
+  if (typeof p256dh !== "string" || typeof auth !== "string") return null;
+  try {
+    if (b64urlDecode(p256dh).length !== 65 || b64urlDecode(auth).length !== 16) return null;
+  } catch {
+    return null;
+  }
+  return { endpoint, p256dh, auth };
+}
 const OPEN = 1;
 
 export class Hub extends DurableObject<Env> {
@@ -57,6 +113,15 @@ export class Hub extends DurableObject<Env> {
     for (const host of [...hosts].sort()) {
       ws.send(JSON.stringify({ type: "agent", host, online: this.agentFor(host) !== null } satisfies AgentFrame));
     }
+    const vapid = this.vapid();
+    if (vapid) ws.send(JSON.stringify({ type: "push-config", publicKey: vapid.publicKey } satisfies PushConfigFrame));
+  }
+
+  /** The VAPID configuration, or null when any value is missing: push is then off entirely. */
+  private vapid(): Vapid | null {
+    const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = this.env;
+    if (!publicKey || !privateKey || !subject) return null;
+    return { publicKey, privateKey, subject };
   }
 
   private connectedHosts(): string[] {
@@ -88,6 +153,10 @@ export class Hub extends DurableObject<Env> {
     const att = ws.deserializeAttachment() as Attachment;
 
     if (att.role === "ui") {
+      if (frame.type === "push-subscribe" || frame.type === "push-unsubscribe" || frame.type === "push-test") {
+        await this.pushFrame(ws, frame);
+        return;
+      }
       if (frame.type !== "cmd") return;
       const cmd = frame as CmdFrame;
       if (typeof cmd.id !== "string" || typeof cmd.host !== "string") return;
@@ -130,6 +199,7 @@ export class Hub extends DurableObject<Env> {
       if (Array.isArray(snap.launchers)) stored.launchers = snap.launchers;
       if (typeof snap.defaultLauncher === "string") stored.defaultLauncher = snap.defaultLauncher;
       await this.ctx.storage.put(SNAP_PREFIX + host, stored);
+      await this.dropPendingAfterSnapshot(host, stored.terminals);
       this.broadcast(stored);
     } else if (frame.type === "status") {
       const st = frame as StatusFrame;
@@ -137,6 +207,9 @@ export class Hub extends DurableObject<Env> {
       const out: StatusFrame = { type: "status", host, terminal: st.terminal, at: Number(st.at) || Date.now() };
       // Keep the stored snapshot current so a page opened later sees this change.
       const snap = await this.ctx.storage.get<SnapshotFrame>(SNAP_PREFIX + host);
+      const before = snap?.terminals.find((t) => t.address === st.terminal.address)?.status;
+      // The delay starts when the hub hears of it: the host's clock (`at`) may be off.
+      await this.trackBlocked(host, st.terminal, before, Date.now());
       if (snap) {
         const i = snap.terminals.findIndex((t) => t.address === st.terminal.address);
         if (i >= 0) snap.terminals[i] = st.terminal;
@@ -145,6 +218,103 @@ export class Hub extends DurableObject<Env> {
       }
       this.broadcast(out);
     }
+  }
+
+  /**
+   * A `status` frame entering `blocked` starts a pending push due `pushDelayMs` after the hub received it;
+   * any other status ends it. Only status frames start one, so snapshots on reconnect never notify twice.
+   */
+  private async trackBlocked(host: string, terminal: Terminal, before: string | undefined, receivedAt: number): Promise<void> {
+    const key = pendingKey(host, terminal.address);
+    if (terminal.status !== "blocked") {
+      await this.ctx.storage.delete(key);
+      return;
+    }
+    if (before === "blocked" || !this.vapid()) return;
+    const due = receivedAt + LIMITS.pushDelayMs;
+    await this.ctx.storage.put(key, { host, address: terminal.address, due } satisfies PendingPush);
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > due) await this.ctx.storage.setAlarm(due);
+  }
+
+  /** A snapshot ends the pending push of every terminal of that host it does not list as `blocked`. */
+  private async dropPendingAfterSnapshot(host: string, terminals: Terminal[]): Promise<void> {
+    const blocked = new Set(terminals.filter((t) => t.status === "blocked").map((t) => t.address));
+    const pending = await this.ctx.storage.list<PendingPush>({ prefix: pendingKey(host, "") });
+    const gone = [...pending].filter(([, p]) => !blocked.has(p.address)).map(([k]) => k);
+    if (gone.length) await this.ctx.storage.delete(gone);
+  }
+
+  /** Send the pushes that are due, if their terminal is still `blocked`; re-arm for the rest. */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const pending = await this.ctx.storage.list<PendingPush>({ prefix: PENDING_PREFIX });
+    let next: number | null = null;
+    for (const [key, p] of pending) {
+      if (p.due > now) {
+        next = next === null ? p.due : Math.min(next, p.due);
+        continue;
+      }
+      await this.ctx.storage.delete(key);
+      const snap = await this.ctx.storage.get<SnapshotFrame>(SNAP_PREFIX + p.host);
+      const t = snap?.terminals.find((x) => x.address === p.address);
+      if (t?.status === "blocked") await this.pushAll({ host: p.host, address: p.address, label: terminalLabel(t) });
+    }
+    if (next !== null) await this.ctx.storage.setAlarm(next);
+  }
+
+  /** One push to every stored subscription. */
+  private async pushAll(payload: PushPayload): Promise<void> {
+    const subs = await this.ctx.storage.list<StoredSubscription>({ prefix: SUB_PREFIX });
+    await Promise.all([...subs.values()].map((s) => this.pushOne(s, payload)));
+  }
+
+  /**
+   * One push; true when the push service accepted it. 404 and 410 mean the subscription is gone, so it
+   * is deleted; any other failure is logged by origin only (the path is the device's capability URL) and kept.
+   */
+  private async pushOne(target: PushTarget, payload: PushPayload): Promise<boolean> {
+    const vapid = this.vapid();
+    if (!vapid) return false;
+    const status = await sendPush(target, JSON.stringify(payload), vapid, { ttlSeconds: LIMITS.pushTtlSeconds });
+    if (status >= 200 && status < 300) return true;
+    if (status === 404 || status === 410) await this.ctx.storage.delete(SUB_PREFIX + target.endpoint);
+    else {
+      const why = status === PUSH_CONFIG_ERROR ? "config error (check the VAPID keys)" : status === 0 ? "network error" : `HTTP ${status}`;
+      console.warn(`push to ${new URL(target.endpoint).origin} failed: ${why}`);
+    }
+    return false;
+  }
+
+  /** Subscription management from a browser; ignored entirely while push is off. */
+  private async pushFrame(ws: WebSocket, frame: PushSubscribeFrame | PushUnsubscribeFrame | PushTestFrame): Promise<void> {
+    if (!this.vapid()) return;
+    const reply = (endpoint: string, subscribed: boolean, error?: PushError) => {
+      const out: PushStateFrame = { type: "push-state", endpoint, subscribed };
+      if (error) out.error = error;
+      ws.send(JSON.stringify(out));
+    };
+    if (frame.type === "push-subscribe") {
+      const target = validSubscription(frame.subscription);
+      const endpoint = typeof frame.subscription?.endpoint === "string" ? frame.subscription.endpoint : "";
+      if (!target) return reply(endpoint, false, "invalid_subscription");
+      const key = SUB_PREFIX + target.endpoint;
+      if (!(await this.ctx.storage.get(key))) {
+        const count = (await this.ctx.storage.list({ prefix: SUB_PREFIX })).size;
+        if (count >= LIMITS.maxPushSubscriptions) return reply(target.endpoint, false, "subscription_limit");
+      }
+      await this.ctx.storage.put(key, { ...target, createdAt: Date.now() } satisfies StoredSubscription);
+      return reply(target.endpoint, true);
+    }
+    if (typeof frame.endpoint !== "string") return;
+    if (frame.type === "push-unsubscribe") {
+      await this.ctx.storage.delete(SUB_PREFIX + frame.endpoint);
+      return reply(frame.endpoint, false);
+    }
+    const stored = await this.ctx.storage.get<StoredSubscription>(SUB_PREFIX + frame.endpoint);
+    if (!stored) return reply(frame.endpoint, false);
+    const ok = await this.pushOne(stored, { host: "", address: "", label: TEST_PUSH_LABEL });
+    return reply(frame.endpoint, true, ok ? undefined : "push_failed");
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {

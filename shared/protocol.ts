@@ -61,6 +61,14 @@ export const LIMITS = {
   spectraDocMaxBytes: 262_144,
   /** Longest document reference accepted by `spectra-doc`. */
   spectraDocRefMaxChars: 512,
+  /** How long a terminal stays `blocked` before the hub sends a push (estimate of answer time at the desk; revisit after use). */
+  pushDelayMs: 30_000,
+  /** Most push subscriptions the hub stores (estimate: a handful of devices per owner). */
+  maxPushSubscriptions: 20,
+  /** Longest push endpoint URL accepted (estimate: Apple and Google endpoints are well under 300 characters). */
+  pushEndpointMaxChars: 1024,
+  /** How long a push service keeps an undelivered push (estimate: an hour-old "needs input" is still useful). */
+  pushTtlSeconds: 3600,
 } as const;
 
 export type ErrorCode =
@@ -119,6 +127,45 @@ export interface CmdFrame {
   /** Launcher id for `create`; the host maps it to a program from its own config. */
   launcher?: string;
   origin?: string;
+}
+
+// Browser → hub: Web Push subscription management over the dashboard socket.
+export interface PushSubscriptionJson {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+export interface PushSubscribeFrame {
+  type: "push-subscribe";
+  subscription: PushSubscriptionJson;
+}
+export interface PushUnsubscribeFrame {
+  type: "push-unsubscribe";
+  endpoint: string;
+}
+export interface PushTestFrame {
+  type: "push-test";
+  endpoint: string;
+}
+
+// Hub → browser.
+/** Sent at the end of the greeting, only when the hub has complete VAPID configuration. */
+export interface PushConfigFrame {
+  type: "push-config";
+  publicKey: string;
+}
+export type PushError = "invalid_subscription" | "subscription_limit" | "push_failed";
+export interface PushStateFrame {
+  type: "push-state";
+  endpoint: string;
+  subscribed: boolean;
+  error?: PushError;
+}
+
+/** The decrypted body of every push; never carries `statusMsg`, `cwd` or screen text. */
+export interface PushPayload {
+  host: string;
+  address: string;
+  label: string;
 }
 
 /** Board statuses in flow order; the last one is `done`. */
@@ -261,7 +308,18 @@ export interface AgentFrame {
   online: boolean;
 }
 
-export type Frame = CmdFrame | ResultFrame | SnapshotFrame | StatusFrame | AgentFrame | TermFrame;
+export type Frame =
+  | CmdFrame
+  | ResultFrame
+  | SnapshotFrame
+  | StatusFrame
+  | AgentFrame
+  | TermFrame
+  | PushSubscribeFrame
+  | PushUnsubscribeFrame
+  | PushTestFrame
+  | PushConfigFrame
+  | PushStateFrame;
 
 /** Parse a text frame; returns null for malformed JSON or a value without a string `type`. */
 export function parseFrame(text: string): Frame | null {

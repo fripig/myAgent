@@ -89,6 +89,32 @@ try {
       );
     }
 
+    // Installable page and the notification control (the demo hub has a VAPID key pair).
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    const manifest = await p.evaluate(async () => {
+      const link = document.querySelector('link[rel="manifest"]');
+      const res = await fetch(link.href, { credentials: "include" });
+      return { cross: link.getAttribute("crossorigin"), status: res.status, name: (await res.json()).name };
+    });
+    check(manifest.cross === "use-credentials" && manifest.status === 200 && manifest.name === "Claude sessions", `${w}px: manifest linked with credentials and served (got ${JSON.stringify(manifest)})`);
+    check(await p.locator("#push-on").isVisible(), `${w}px: header shows 開啟通知`);
+    check(await p.evaluate(async () => (await caches.keys()).length === 0), `${w}px: no Cache API storage`);
+
+    // A notification tap with no window open: the query selects the session once it is listed, then is dropped.
+    await p.goto(`${PAGE}?host=studio&address=t2`);
+    const opened = await p.locator("#p-label").filter({ hasText: "acme-web / 2" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check(opened, `${w}px: /?host=studio&address=t2 opens acme-web / 2`);
+    check((await p.evaluate(() => location.search)) === "", `${w}px: the query is removed after opening`);
+    // A session that is not listed yet keeps the query, so a reload before its snapshot still opens it.
+    await p.goto(`${PAGE}?host=nohost&address=x`);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    check((await p.evaluate(() => location.search)) === "?host=nohost&address=x", `${w}px: the query stays until its session is listed`);
+    // A tapped notification while this window is open: the service worker's message switches the panel.
+    await p.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open-session", host: "studio", address: "t3" } })));
+    const switched = await p.locator("#p-label").filter({ hasText: "docs-site / 1" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check(switched, `${w}px: an open-session message switches to docs-site / 1`);
+
     console.log(`${String(w).padStart(4)}px  name ${String(m.title).padStart(3)}px${m.cut ? " CUT" : ""}`);
     await ctx.close();
   }

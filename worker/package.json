@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:ui": "esbuild src/dashboard/main.ts --bundle --format=esm --target=es2022 --minify --outfile=public/app.js",
+    "build:ui": "esbuild src/dashboard/main.ts --bundle --format=esm --target=es2022 --minify --outfile=public/app.js && esbuild src/dashboard/sw.ts --bundle --format=iife --target=es2022 --minify --outfile=public/sw.js",
     "check:config": "node -e \"require('fs').existsSync('wrangler.jsonc')||(console.error('wrangler.jsonc not found: run cp wrangler.example.jsonc wrangler.jsonc and fill in your own values (see docs/setup.md)'),process.exit(1))\"",
     "dev": "npm run check:config && npm run build:ui && wrangler dev",
     "deploy": "npm run check:config && npm run build:ui && wrangler deploy",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.dashboard.json && tsc --noEmit -p ../agent",
-    "test": "vitest run && node --test test/grouping.test.ts test/feedback.test.ts test/screen.test.ts test/list-controls.test.ts test/create.test.ts test/collapse.test.ts test/answer.test.ts test/issues.test.ts test/spectra.test.ts"
+    "test": "vitest run && node --test test/grouping.test.ts test/feedback.test.ts test/screen.test.ts test/list-controls.test.ts test/create.test.ts test/collapse.test.ts test/answer.test.ts test/issues.test.ts test/spectra.test.ts test/push-sw.test.ts"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.2",
