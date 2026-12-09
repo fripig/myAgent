@@ -28,7 +28,7 @@ Recorded in design.md.
 ## Impact
 
 - Affected specs: host-agent, session-dashboard
-- Affected code: shared/protocol.ts (`Terminal` fields, a recap length limit in `LIMITS`), agent/src/agent.ts (snapshot building), a new agent/src/recap.ts (session lookup and transcript tail read), agent/src/terminals.ts and agent/src/status.ts (carry and fingerprint the fields), worker/src/dashboard/model.ts, worker/src/dashboard/main.ts, worker/public/style.css, worker/public/index.html.
+- Affected code: shared/protocol.ts (`Terminal` fields, a recap length limit in `LIMITS`), agent/src/agent.ts (snapshot building), a new agent/src/recap.ts (session lookup and transcript tail read), agent/src/terminals.ts (carry the fields; agent/src/status.ts needs no change because its fingerprint already leaves them out), worker/src/dashboard/model.ts, worker/src/dashboard/main.ts, worker/public/style.css, worker/public/index.html.
 - Depends on undocumented Claude Code files (`~/.claude/sessions/<pid>.json` and the `away_summary` transcript entry); a format change makes the recap disappear, not fail.
 - The relay hub stores and replays snapshots unchanged; recap text enlarges the stored snapshot (estimate: at most 40 sessions × 400 characters × 3 bytes ≈ 48 KB).
 - The working tree currently holds uncommitted work of change `add-pwa-push` in shared/protocol.ts, worker/src/dashboard/main.ts, worker/public/style.css and worker/public/index.html; implementation must start after that work is committed.

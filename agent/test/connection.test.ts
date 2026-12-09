@@ -574,7 +574,12 @@ async function snapshotsWith(hc: Hc, recap: RecapReader, launchers?: LauncherSet
     clock.advance(60_000);
     await flush();
   };
-  return { agent, snaps, next };
+  return { agent, snaps, next, sent };
+}
+
+/** Every frame the agent sent is a snapshot: no result, error or status frame. */
+function onlySnapshots(sent: Record<string, unknown>[]): boolean {
+  return sent.every((f) => f.type === "snapshot");
 }
 
 test("Claude Code recap in snapshots: a Claude Code terminal carries its recap, a tagged launcher terminal never does", async () => {
@@ -613,11 +618,12 @@ test("No recap is not an error: the snapshot is sent without recap fields", asyn
     ls: async () => [{ address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status: "idle", turn: 0 }],
     get: async (t: string) => ({ address: t, foreground: { pid: 68637 } }),
   } as unknown as Hc;
-  const { agent, snaps } = await snapshotsWith(hc, fakeRecaps(new Map()).reader);
+  const { agent, snaps, sent } = await snapshotsWith(hc, fakeRecaps(new Map()).reader);
   agent.stop();
   assert.equal(snaps().length, 1);
   const t = snaps()[0]!.terminals[0]!;
   assert.ok(!("recap" in t) && !("recapAt" in t), JSON.stringify(t));
+  assert.ok(onlySnapshots(sent), `no error frame: ${JSON.stringify(sent.map((f) => f.type))}`);
 });
 
 test("No recap is not an error: a failing hc get or a missing foreground pid gives no recap", async () => {
@@ -628,11 +634,12 @@ test("No recap is not an error: a failing hc get or a missing foreground pid giv
       get,
     } as unknown as Hc;
     const { reader, calls } = fakeRecaps(new Map([[68637, { recap: "R", recapAt: 1 }]]));
-    const { agent, snaps } = await snapshotsWith(hc, reader);
+    const { agent, snaps, sent } = await snapshotsWith(hc, reader);
     agent.stop();
     assert.equal(snaps().length, 1);
     assert.equal(snaps()[0]!.terminals[0]!.recap, undefined);
     assert.deepEqual(calls.read, []);
+    assert.ok(onlySnapshots(sent), `no error frame: ${JSON.stringify(sent.map((f) => f.type))}`);
   }
 });
 
@@ -646,7 +653,7 @@ test("New recap reaches the hub with the next snapshot, and the pid is looked up
   const byPid = new Map<number, { recap: string; recapAt: number }>();
   const sessions = new Set([68637]);
   const { reader } = fakeRecaps(byPid, sessions);
-  const { agent, snaps, next } = await snapshotsWith(hc, reader);
+  const { agent, snaps, next, sent } = await snapshotsWith(hc, reader);
   assert.equal(snaps().length, 1);
   assert.equal(snaps()[0]!.terminals[0]!.recap, undefined);
   assert.equal(gets, 1);
@@ -660,6 +667,7 @@ test("New recap reaches the hub with the next snapshot, and the pid is looked up
   assert.equal(snaps().length, 2, "a new recap alone sends the snapshot");
   assert.equal(snaps()[1]!.terminals[0]!.recap, "下一步請你決定。");
   assert.equal(snaps()[1]!.terminals[0]!.recapAt, 1000);
+  assert.ok(onlySnapshots(sent), `a recap alone sends no status frame: ${JSON.stringify(sent.map((f) => f.type))}`);
 
   // Claude Code restarted in the same terminal: the old session file is gone, a new pid runs.
   sessions.delete(68637);

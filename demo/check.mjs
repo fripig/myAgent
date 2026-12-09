@@ -39,6 +39,8 @@ try {
     await p.locator("#needs-list .row", { hasText: "acme-web / 1" }).click();
     await p.locator("#answer-options button").first().waitFor({ timeout: 10_000 });
     check((await p.locator("#answer-options button").count()) === 3, `${w}px: answer card shows three options`);
+    const noRecap = await p.locator("#p-recap").evaluate((el) => ({ hidden: el.hidden, text: el.textContent }));
+    check(noRecap.hidden && noRecap.text === "", `${w}px: the panel shows no recap for a session without one (got ${JSON.stringify(noRecap)})`);
     const m = await p.evaluate(() => {
       const t = document.querySelector("#p-label");
       return {
