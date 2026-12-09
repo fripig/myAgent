@@ -15,4 +15,4 @@
 
 ## 4. Live check
 
-- [ ] 4.1 [after: 2.1, 3.2] On the MacBook, deploy the worker and restart the launchd agent `com.myagent.claude-session-remote`; within 60 seconds the dashboard row of a live Claude Code session that has an `away_summary` in its transcript (for example `t3m`) shows that recap with its age, and a session without one shows no recap line. Verify: report the recap text and age seen on the page next to the `content` and `timestamp` of the matching transcript line read with `grep away_summary`.
+- [x] 4.1 [after: 2.1, 3.2] On the MacBook, deploy the worker and restart the launchd agent `com.myagent.claude-session-remote`; within 60 seconds the dashboard row of a live Claude Code session that has an `away_summary` in its transcript (for example `t3m`) shows that recap with its age, and a session without one shows no recap line. Verify: report the recap text and age seen on the page next to the `content` and `timestamp` of the matching transcript line read with `grep away_summary`.
