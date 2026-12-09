@@ -307,6 +307,17 @@ session 進入「需要輸入」並維持 30 秒時，網頁可以推播通知�
 - **上限**：最多 20 台裝置。推播服務回報某台裝置的訂閱已失效（HTTP 404 或 410）時，Worker 會自動刪掉它。
 - **關掉**：在那台裝置按「關閉」。要讓所有裝置都停止，見「[回復與停用](#回復與停用)」。
 
+## 自訂 App 名稱（選用）
+
+網頁標題、頁首，以及「加入主畫面」後顯示的名稱，預設是「Claude sessions」（主畫面圖示下方顯示「Claude」）。要改的話：
+
+1. 在 `worker/wrangler.jsonc` 的 `vars` 填上：
+   - `APP_NAME`：完整名稱，用在分頁標題、頁首和安裝時的 App 名稱。
+   - `APP_SHORT_NAME`：主畫面圖示下方的短名稱。留空時用 `APP_NAME`。
+2. 重新部署：`npm run deploy`。
+
+兩個都留空（或只填空白）時維持預設名稱。已經加入主畫面的 App 不一定會跟著改名：瀏覽器決定何時重新讀取名稱，iPhone／iPad 要刪掉圖示再重新「加入主畫面」。
+
 ## 新增一台電腦
 
 1. 在 `agent-tokens.json` 加上新主機和一組新 token（`openssl rand -hex 32`），再把**包含所有主機**的完整 JSON 存回去：`npx wrangler secret put AGENT_TOKENS < ~/.config/claude-session-remote/agent-tokens.json`。

@@ -28,7 +28,11 @@
     // Optional push notifications (see docs/setup.md). Left empty, push stays off and the page shows no toggle.
     "VAPID_PUBLIC_KEY": "",
     // "mailto:you@example.com" or an https URL the push services may contact.
-    "VAPID_SUBJECT": ""
+    "VAPID_SUBJECT": "",
+    // Optional app name (see docs/setup.md). Left empty: "Claude sessions", and "Claude" on the home screen.
+    "APP_NAME": "",
+    // Optional short name under the home-screen icon. Left empty: APP_NAME, or "Claude" when that is empty too.
+    "APP_SHORT_NAME": ""
   },
   // Secret, not a var: AGENT_TOKENS = {"<host id>":"<token>", ...} (npx wrangler secret put AGENT_TOKENS)
   // Secret, not a var, only for push: VAPID_PRIVATE_KEY (npx wrangler secret put VAPID_PRIVATE_KEY)

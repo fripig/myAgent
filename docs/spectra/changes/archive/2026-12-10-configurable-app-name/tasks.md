@@ -1,0 +1,12 @@
+## 1. Name resolution
+
+- [x] 1.1 Add `APP_NAME?: string` and `APP_SHORT_NAME?: string` to `Env` and a pure `appNames(env)` function (new module `worker/src/app-name.ts`) returning `{ name, shortName }` per the design decision "Names come from Worker vars, applied at response time": trimmed values, blank counts as unset, `shortName` falls back to `name` only when `APP_NAME` is set, defaults `Claude sessions` / `Claude`. Verified by a new vitest file `worker/test/app-name.test.ts` covering every row of the spec's name-resolution example table (unset/unset, Studio/St, Studio/unset, blank/St).
+
+## 2. Serving the names
+
+- [x] 2.1 [after: 1.1] Implement "Manifest rewritten as JSON, page rewritten with HTMLRewriter" and "Rewritten responses drop ETag and Last-Modified" in the `route` function of `worker/src/index.ts`, after the Access check: when either var is set, a 200 `/manifest.webmanifest` response gets `name`/`short_name` replaced (Content-Type `application/manifest+json`), and a 200 HTML response for `/` or `/index.html` gets `<title>`, `header.bar h1` text and `meta[name="apple-mobile-web-app-title"]` content replaced via HTMLRewriter text/attribute APIs; rewritten responses drop `ETag`/`Last-Modified` and set `Cache-Control: no-cache`; non-200 responses and default deployments pass through unchanged. Verified by task 2.2's tests and the existing "Installable as a home-screen app" tests in `worker/test/auth.test.ts` still passing with the default names.
+- [x] 2.2 [after: 2.1] Add a vitest project `app-name` in `worker/vitest.config.ts` whose bindings set `APP_NAME` to `A <b>&"x` and leave `APP_SHORT_NAME` unset, with test file `worker/test/app-name-served.test.ts` asserting: the manifest `name` and `short_name` are `A <b>&"x` and the other fields match the static manifest; the page's `<title>` and `<h1>` contain `A &lt;b&gt;&amp;"x` (no `<b>` element); `apple-mobile-web-app-title` content decodes to `A <b>&"x`; the page response has no `ETag`; an unauthenticated request still gets 403. Exclude the file from the default `worker` project. Verified by `npm test` in `worker/` passing.
+
+## 3. Documentation
+
+- [x] 3.1 Document `APP_NAME` and `APP_SHORT_NAME` as empty strings with a comment in `worker/wrangler.example.jsonc` `vars`, and add a short section to `docs/setup.md` explaining the two vars, their defaults and fallback, and that an installed app may need reinstalling to show a new name. Verified by content review and by `npm test` still loading `wrangler.example.jsonc` without errors.

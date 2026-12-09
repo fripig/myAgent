@@ -27,6 +27,7 @@ const NODE_TESTS = [
 ];
 const PUSH_DISABLED = "test/push-disabled.test.ts";
 const PUSH_BADKEY = "test/push-badkey.test.ts";
+const APP_NAME_SERVED = "test/app-name-served.test.ts";
 
 export default defineConfig({
   test: {
@@ -39,7 +40,7 @@ export default defineConfig({
             miniflare: { bindings: { ...bindings, ...TEST_VAPID } },
           }),
         ],
-        test: { name: "worker", include: ["test/**/*.test.ts"], exclude: [...NODE_TESTS, PUSH_DISABLED, PUSH_BADKEY] },
+        test: { name: "worker", include: ["test/**/*.test.ts"], exclude: [...NODE_TESTS, PUSH_DISABLED, PUSH_BADKEY, APP_NAME_SERVED] },
       },
       {
         plugins: [
@@ -60,6 +61,16 @@ export default defineConfig({
           }),
         ],
         test: { name: "push-badkey", include: [PUSH_BADKEY] },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.example.jsonc" },
+            // A configured app name with markup characters; APP_SHORT_NAME left unset to exercise the fallback.
+            miniflare: { bindings: { ...bindings, APP_NAME: 'A <b>&"x' } },
+          }),
+        ],
+        test: { name: "app-name", include: [APP_NAME_SERVED] },
       },
     ],
   },

@@ -201,4 +201,12 @@ describe("Installable as a home-screen app", () => {
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />');
     expect(html).toContain('<link rel="apple-touch-icon" href="/icons/icon-180.png" />');
   });
+  it("Default names: with APP_NAME and APP_SHORT_NAME empty the page shows Claude sessions / Claude, cacheable as before", async () => {
+    const res = await SELF.fetch("https://hub.test/", { headers: { "Cf-Access-Jwt-Assertion": await makeJwt() } });
+    const html = await res.text();
+    expect(html).toContain("<title>Claude sessions</title>");
+    expect(html).toContain("<h1>Claude sessions</h1>");
+    expect(html).toContain('<meta name="apple-mobile-web-app-title" content="Claude" />');
+    expect(res.headers.get("Cache-Control")).not.toBe("no-cache");
+  });
 });
