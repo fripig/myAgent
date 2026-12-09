@@ -151,3 +151,67 @@ test("a second call on an unchanged transcript performs no read; a changed one i
   assert.deepEqual(await reader.read(68637), { recap: "second", recapAt: Date.UTC(2026, 11, 6) });
   assert.ok(ranges > after);
 });
+
+/** A reader whose fs counts the bytes read by `readRange`. */
+function countingReader(h: string) {
+  const counter = { bytes: 0 };
+  const fs: RecapFs = {
+    ...nodeRecapFs,
+    readRange: async (p, s, l) => {
+      const b = await nodeRecapFs.readRange(p, s, l);
+      counter.bytes += b.length;
+      return b;
+    },
+  };
+  return { reader: createRecapReader(h, fs), counter };
+}
+
+test("a grown transcript is read only from where the last scan stopped, and the earlier recap is kept", async () => {
+  const filler = "x".repeat(1023) + "\n";
+  const { home: h, transcript } = await home(recapLine("kept") + filler.repeat(1024)); // recap 1 MiB back
+  const { reader, counter } = countingReader(h);
+  assert.equal((await reader.read(68637))?.recap, "kept");
+  counter.bytes = 0;
+  const appended = otherLine(1) + otherLine(2);
+  await appendFile(transcript, appended);
+  assert.equal((await reader.read(68637))?.recap, "kept");
+  assert.equal(counter.bytes, Buffer.byteLength(appended), "only the appended bytes are read");
+});
+
+test("a grown transcript without any recap is not re-read from the start of the window", async () => {
+  const filler = "x".repeat(1023) + "\n";
+  const { home: h, transcript } = await home(filler.repeat(2048)); // 2 MiB, no recap
+  const { reader, counter } = countingReader(h);
+  assert.equal(await reader.read(68637), undefined);
+  counter.bytes = 0;
+  await appendFile(transcript, otherLine(1));
+  assert.equal(await reader.read(68637), undefined);
+  assert.equal(counter.bytes, Buffer.byteLength(otherLine(1)));
+});
+
+test("a recap line that was still being written is found once it is complete", async () => {
+  const line = recapLine("寫到一半的摘要");
+  const cut = 30;
+  const { home: h, transcript } = await home(recapLine("older", "2026-12-01T00:00:00.000Z") + line.slice(0, cut));
+  const reader = createRecapReader(h);
+  assert.equal((await reader.read(68637))?.recap, "older");
+  await appendFile(transcript, line.slice(cut));
+  assert.equal((await reader.read(68637))?.recap, "寫到一半的摘要");
+});
+
+test("more than 4 MiB appended since the last scan drops the older recap", async () => {
+  const filler = "x".repeat(1023) + "\n";
+  const { home: h, transcript } = await home(recapLine("old"));
+  const reader = createRecapReader(h);
+  assert.equal((await reader.read(68637))?.recap, "old");
+  await appendFile(transcript, filler.repeat(RECAP_SCAN_BYTES / 1024));
+  assert.equal(await reader.read(68637), undefined);
+});
+
+test("a transcript that shrank or was rewritten is scanned again from its end", async () => {
+  const { home: h, transcript } = await home(recapLine("first") + otherLine(1) + otherLine(2));
+  const reader = createRecapReader(h);
+  assert.equal((await reader.read(68637))?.recap, "first");
+  await writeFile(transcript, recapLine("rewritten"));
+  assert.equal((await reader.read(68637))?.recap, "rewritten");
+});

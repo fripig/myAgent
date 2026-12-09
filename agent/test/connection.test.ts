@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Backoff } from "../src/backoff.ts";
 import { StatusTracker, type Clock } from "../src/status.ts";
-import { Agent, type EventsProcess, type WsLike } from "../src/agent.ts";
+import { Agent, NO_SESSION_RECHECK_MS, type EventsProcess, type WsLike } from "../src/agent.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import type { Attacher, AttachHandlers } from "../src/attach.ts";
 import type { StatusFrame } from "../../shared/protocol.ts";
@@ -704,4 +704,70 @@ test("toTerminal keeps recap fields only when they are well formed", () => {
   const t = (a: string) => snap.terminals.find((x) => x.address === a)!;
   assert.deepEqual([t("a").recap, t("a").recapAt], ["R", 5]);
   for (const a of ["b", "c", "d"]) assert.ok(!("recap" in t(a)) && !("recapAt" in t(a)), a);
+});
+
+test("a status change during the recap lookup is not overwritten by the snapshot", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let status = "working";
+  let line: (l: string) => void = () => {};
+  let release: () => void = () => {};
+  const hc = {
+    ls: async () => [{ address: "t3m", agent: "claude-code", cwd: "/r", state: "live", status, turn: 1 }],
+    get: async (t: string) => ({ address: t, foreground: { pid: 68637 }, status: { state: status } }),
+  } as unknown as Hc;
+  const reader: RecapReader = {
+    hasSession: async () => true,
+    // The lookup is slow: it finishes only when the test says so.
+    read: () => new Promise((resolve) => (release = () => resolve({ recap: "R", recapAt: 1 }))),
+  };
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    recap: reader,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    attacher: noAttacher,
+    startEvents: () => ({ onLine: (cb) => (line = cb), onExit() {}, kill() {} }),
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  };
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  await flush();
+  // The first snapshot is waiting on the recap lookup; t3m becomes blocked meanwhile.
+  status = "blocked";
+  line(JSON.stringify({ params: { type: "status", terminal: "t3m", data: { status: { state: "blocked", kind: "permission", msg: "approve Bash" } } } }));
+  release();
+  await flush();
+  agent.stop();
+  const t3m = sent.filter((f) => f.type === "snapshot" || f.type === "status").map((f) => (f.type === "snapshot" ? (f.terminals as Record<string, unknown>[])[0] : (f.terminal as Record<string, unknown>)));
+  assert.ok(t3m.length > 0, JSON.stringify(sent));
+  assert.equal(t3m.at(-1)!.status, "blocked", `the last frame for t3m must not go back to working: ${JSON.stringify(t3m.map((t) => t.status))}`);
+});
+
+test("a terminal whose foreground pid has no Claude Code session file is not looked up with hc get every snapshot", async () => {
+  let gets = 0;
+  const hc = {
+    ls: async () => [{ address: "t9", agent: "claude-code", cwd: "/r", state: "live", status: "idle", turn: 0 }],
+    get: async (t: string) => (gets++, { address: t, foreground: { pid: 555 } }),
+  } as unknown as Hc;
+  const { reader, calls } = fakeRecaps(new Map(), new Set());
+  const { agent, next } = await snapshotsWith(hc, reader);
+  assert.equal(gets, 1);
+  for (let i = 0; i < 5; i++) await next();
+  assert.equal(gets, 1, "no hc get while the pid is known to have no session file");
+  assert.deepEqual(calls.read, [], "nothing to read without a session file");
+  for (let i = 0; i < 5; i++) await next();
+  assert.equal(gets, 2, `hc get runs again after ${NO_SESSION_RECHECK_MS} ms`);
+  agent.stop();
 });

@@ -13,12 +13,14 @@ import { Backoff, BACKOFF_RESET_AFTER_MS } from "./backoff.ts";
 import type { Hc, HcTerminalRecord } from "./hc.ts";
 import { StatusTracker, realClock, type Clock } from "./status.ts";
 import { isLocal } from "./terminals.ts";
-import type { RecapReader } from "./recap.ts";
+import type { Recap, RecapReader } from "./recap.ts";
 
 export const SNAPSHOT_INTERVAL_MS = 60_000;
 export const EVENTS_RESTART_MS = 2000;
 /** Coalesce snapshot refreshes triggered by unknown terminals. */
 export const REFRESH_DEBOUNCE_MS = 1000;
+/** How long a terminal whose foreground pid has no Claude Code session file goes without another `hc get` (estimate: Claude Code restarts in the same terminal are rare). */
+export const NO_SESSION_RECHECK_MS = 10 * 60_000;
 
 export interface AgentConfig {
   /** wss://<worker host>/agent */
@@ -87,8 +89,8 @@ export class Agent {
    * (new connection, or a status frame changed it). An unchanged periodic snapshot is not re-sent.
    */
   private lastSnapshotKey: string | null = null;
-  /** Foreground pid of each Claude Code terminal, kept while Claude Code's session file for it exists. */
-  private recapPids = new Map<string, number>();
+  /** Foreground pid of each Claude Code terminal, whether it had a session file, and when `hc get` gave it. */
+  private recapPids = new Map<string, { pid: number; session: boolean; at: number }>();
   private stopped = false;
   readonly tracker: StatusTracker;
   private readonly clock: Clock;
@@ -222,6 +224,9 @@ export class Agent {
 
   /** Rebuild the snapshot from `hc ls`, filling status detail for blocked terminals from `hc get`. */
   async refreshSnapshot(): Promise<void> {
+    // Recaps are looked up first: the slow lookup must not sit between `hc ls` and the snapshot,
+    // or a status change that arrives meanwhile would be overwritten by the older `hc ls` status.
+    const recaps = await this.lookupRecaps();
     let records: HcTerminalRecord[];
     try {
       records = (await this.deps.hc.ls()).filter((r) => typeof r.address === "string" && isLocal(r.address));
@@ -254,7 +259,10 @@ export class Agent {
       this.log(`snapshot failed: ${String(err)}`);
       return;
     }
-    records = await this.withRecaps(records);
+    records = records.map((r) => {
+      const recap = r.launcher === undefined ? recaps.get(r.address) : undefined;
+      return recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+    });
     const snap = { ...this.tracker.setSnapshot(records), launchers: launcherInfo(this.launchers), defaultLauncher: this.launchers.defaultLauncher };
     const key = JSON.stringify(snap.terminals);
     if (key === this.lastSnapshotKey) return;
@@ -263,31 +271,48 @@ export class Agent {
     this.sendFrame(snap);
   }
 
-  /** Attach each Claude Code terminal's latest recap; any failure leaves that terminal without one. */
-  private async withRecaps(records: HcTerminalRecord[]): Promise<HcTerminalRecord[]> {
+  /** The latest recap of each live local Claude Code terminal, by address; any failure leaves a terminal out. */
+  private async lookupRecaps(): Promise<Map<string, Recap>> {
+    const found = new Map<string, Recap>();
     const reader = this.deps.recap;
-    if (!reader) return records;
-    const live = new Set(records.map((r) => r.address));
+    if (!reader) return found;
+    let claude: HcTerminalRecord[];
+    try {
+      claude = (await this.deps.hc.ls()).filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code");
+    } catch {
+      return found;
+    }
+    const live = new Set(claude.map((r) => r.address));
     for (const a of this.recapPids.keys()) if (!live.has(a)) this.recapPids.delete(a);
-    return Promise.all(
-      records.map(async (r) => {
-        if (r.agent !== "claude-code" || r.launcher !== undefined) return r;
+    await Promise.all(
+      claude.map(async (r) => {
         try {
-          let pid = this.recapPids.get(r.address);
-          if (pid === undefined || !(await reader.hasSession(pid))) {
-            this.recapPids.delete(r.address);
-            const fg = (await this.deps.hc.get(r.address)).foreground as { pid?: unknown } | null | undefined;
-            if (typeof fg?.pid !== "number") return r;
-            pid = fg.pid;
-            this.recapPids.set(r.address, pid);
-          }
-          const recap = await reader.read(pid);
-          return recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+          const pid = await this.recapPid(r.address, reader);
+          const recap = pid === undefined ? undefined : await reader.read(pid);
+          if (recap) found.set(r.address, recap);
         } catch {
-          return r;
+          // no recap for this terminal
         }
       }),
     );
+    return found;
+  }
+
+  /**
+   * The foreground pid of a Claude Code terminal when Claude Code's session file for it exists.
+   * `hc get` runs for a new terminal, once the known pid's session file is gone (Claude Code restarted),
+   * and for a pid without a session file only every `NO_SESSION_RECHECK_MS`.
+   */
+  private async recapPid(address: string, reader: RecapReader): Promise<number | undefined> {
+    const known = this.recapPids.get(address);
+    if (known && (await reader.hasSession(known.pid))) return known.pid;
+    if (known && !known.session && this.clock.now() - known.at < NO_SESSION_RECHECK_MS) return undefined;
+    this.recapPids.delete(address);
+    const fg = (await this.deps.hc.get(address)).foreground as { pid?: unknown } | null | undefined;
+    if (typeof fg?.pid !== "number") return undefined;
+    const session = await reader.hasSession(fg.pid);
+    this.recapPids.set(address, { pid: fg.pid, session, at: this.clock.now() });
+    return session ? fg.pid : undefined;
   }
 
   private scheduleRefresh(): void {

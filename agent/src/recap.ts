@@ -79,9 +79,21 @@ function parseLine(line: Buffer): Recap | undefined {
   return recap === undefined ? undefined : { recap, recapAt };
 }
 
-/** The last usable recap within the final `RECAP_SCAN_BYTES` of the file, scanning backwards chunk by chunk. */
-async function lastRecap(fs: RecapFs, path: string, size: number): Promise<Recap | undefined> {
-  const floor = Math.max(0, size - RECAP_SCAN_BYTES);
+interface Scan {
+  /** The last usable recap found, and the file offset where its line starts. */
+  found?: { recap: Recap; at: number };
+  /** Offset just after the last newline in the file (where the next line starts), or -1 when not known. */
+  tailStart: number;
+}
+
+/**
+ * Scan backwards, chunk by chunk, from the end of the file down to `lineStart` (an offset where a line
+ * starts) but never more than `RECAP_SCAN_BYTES`, for the last usable recap. A line cut by the byte
+ * limit is skipped.
+ */
+async function scanTail(fs: RecapFs, path: string, size: number, lineStart: number): Promise<Scan> {
+  const floor = Math.max(lineStart, size - RECAP_SCAN_BYTES);
+  let tailStart = -1;
   let pos = size;
   // Bytes after `pos` that belong to a line whose start has not been read yet.
   let carry = Buffer.alloc(0);
@@ -91,15 +103,19 @@ async function lastRecap(fs: RecapFs, path: string, size: number): Promise<Recap
     const buf = Buffer.concat([await fs.readRange(path, pos, len), carry]);
     let end = buf.length;
     for (let nl = buf.lastIndexOf(0x0a, end - 1); nl >= 0; nl = buf.lastIndexOf(0x0a, end - 1)) {
-      const found = parseLine(buf.subarray(nl + 1, end));
-      if (found) return found;
+      if (tailStart < 0) tailStart = pos + nl + 1;
+      const recap = parseLine(buf.subarray(nl + 1, end));
+      if (recap) return { found: { recap, at: pos + nl + 1 }, tailStart };
       end = nl;
       if (end === 0) break;
     }
     carry = buf.subarray(0, end);
   }
-  // The first line of the file has no newline before it; a line cut by the scan limit is skipped.
-  return pos === 0 ? parseLine(carry) : undefined;
+  // Without a newline in the scanned bytes, the next line starts at `floor` only if a line starts there.
+  if (tailStart < 0 && floor === lineStart) tailStart = floor;
+  if (floor !== lineStart) return { tailStart };
+  const recap = parseLine(carry);
+  return recap ? { found: { recap, at: floor }, tailStart } : { tailStart };
 }
 
 export interface RecapReader {
@@ -112,7 +128,7 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): Reca
   const claude = join(home, ".claude");
   const projects = join(claude, "projects");
   const transcripts = new Map<string, string>();
-  const results = new Map<string, { size: number; mtimeMs: number; recap: Recap | undefined }>();
+  const results = new Map<string, { size: number; mtimeMs: number; found?: { recap: Recap; at: number }; tailStart: number }>();
 
   async function transcriptOf(sessionId: string): Promise<string | undefined> {
     const known = transcripts.get(sessionId);
@@ -160,10 +176,14 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): Reca
         if (path === undefined) return undefined;
         const { size, mtimeMs } = await fs.stat(path);
         const cached = results.get(path);
-        if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.recap;
-        const recap = await lastRecap(fs, path, size);
-        results.set(path, { size, mtimeMs, recap });
-        return recap;
+        if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.found?.recap;
+        // Transcripts only grow: when this one grew from a known line start, read only the new lines.
+        const grown = cached !== undefined && size > cached.size && cached.tailStart >= 0 && size - cached.tailStart <= RECAP_SCAN_BYTES;
+        const scan = await scanTail(fs, path, size, grown ? cached.tailStart : 0);
+        const earlier = grown && cached.found && size - cached.found.at <= RECAP_SCAN_BYTES ? cached.found : undefined;
+        const found = scan.found ?? earlier;
+        results.set(path, { size, mtimeMs, found, tailStart: scan.tailStart });
+        return found?.recap;
       } catch {
         return undefined;
       }
