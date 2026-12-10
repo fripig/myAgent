@@ -73,7 +73,7 @@ The hub SHALL hold at most one agent socket per host id, and agents of different
 ---
 ### Requirement: Command routing and results
 
-The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket, passing on the frame's `target`, `text`, `key` and `mouse` fields unchanged, passing on `issue` only when it is a number, and passing on `launcher` only when it is a string, and SHALL deliver each agent `result` frame and each agent `term` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `term` frames. Term frames SHALL NOT be stored.
+The hub SHALL forward each browser `cmd` frame only to the agent socket of the frame's `host`, adding an `origin` field identifying the sending browser socket, passing on the frame's `target`, `text`, `key` and `mouse` fields unchanged, passing on `issue` only when it is a number, passing on `launcher` only when it is a string, and passing on `cwd` only when it is a string, and SHALL deliver each agent `result` frame and each agent `term` frame only to the browser socket whose identifier equals the frame's `origin`, removing `origin` and adding the agent's `host` to `term` frames. Term frames SHALL NOT be stored.
 
 #### Scenario: Command reaches only its host
 
@@ -114,6 +114,42 @@ The hub SHALL forward each browser `cmd` frame only to the agent socket of the f
 
 - **WHEN** a browser sends a `create` with `"issue": "12; rm -rf ~"`
 - **THEN** the agent receives the frame without an `issue` field
+
+#### Scenario: Directory forwarded
+
+- **WHEN** a browser sends `{ "type": "cmd", "id": "r4", "host": "macmini", "action": "create", "cwd": "/Users/x/git/myAgent" }`
+- **THEN** the `macmini` agent receives a frame with `"cwd": "/Users/x/git/myAgent"` and no `target`
+
+#### Scenario: Non-string directory dropped
+
+- **WHEN** a browser sends a `create` with `"cwd": ["/Users/x"]`
+- **THEN** the agent receives the frame without a `cwd` field
+
+
+<!-- @trace
+source: create-on-any-host
+updated: 2026-12-10
+code:
+  - agent/src/allowlist.ts
+  - worker/src/hub.ts
+  - agent/src/terminals.ts
+  - agent/src/agent.ts
+  - demo/check.mjs
+  - worker/src/dashboard/model.ts
+  - agent/src/main.ts
+  - demo/mock-agent.mjs
+  - shared/protocol.ts
+  - worker/public/style.css
+  - worker/src/dashboard/issues.ts
+  - worker/public/index.html
+  - worker/src/dashboard/main.ts
+tests:
+  - worker/test/hub.test.ts
+  - worker/test/create.test.ts
+  - agent/test/allowlist.test.ts
+  - agent/test/connection.test.ts
+  - worker/test/issues.test.ts
+-->
 
 ---
 ### Requirement: Agent offline handling per host
