@@ -58,6 +58,30 @@ try {
     // Issues and Spectra views open from the panel.
     await p.locator("#issues-open").click();
     check(await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Issues view lists issues`);
+    // ▶ can start on any online host: the view's host is preselected; another host asks for a directory.
+    const iHosts = await p.evaluate(() => ({
+      shown: !document.querySelector("#i-start-on").hidden,
+      options: [...document.querySelectorAll("#i-host option")].map((o) => o.value),
+      value: document.querySelector("#i-host").value,
+      cwdShown: !document.querySelector("#i-cwd-wrap").hidden,
+    }));
+    check(iHosts.shown && iHosts.options.join(",") === "buildbox,laptop,studio" && iHosts.value === "studio" && !iHosts.cwdShown, `${w}px: issue view offers every online host with studio preselected (got ${JSON.stringify(iHosts)})`);
+    await p.locator("#i-host").selectOption("laptop");
+    check((await p.locator("#i-cwd-wrap").isVisible()) && (await p.locator("#i-cwd").inputValue()) === "/Users/demo/code/acme-web", `${w}px: laptop shows 目錄 prefilled with the issue list root`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.locator("#issues").screenshot({ path: `${OUT}issues-host-${w}.png` });
+    await p.locator("#i-cwd").fill("");
+    check(await p.locator(".i-start").first().isDisabled(), `${w}px: an empty 目錄 disables ▶`);
+    await p.locator("#i-host").selectOption("studio");
+    check((await p.locator("#i-cwd-wrap").isHidden()) && (await p.locator(".i-start").first().isEnabled()), `${w}px: back to studio hides 目錄 and enables ▶`);
+    if (w === WIDTHS.at(-1)) {
+      // Start once on laptop, at the last width only, since it changes the mock's state.
+      await p.locator("#i-host").selectOption("laptop");
+      await p.locator(".i-start").first().click();
+      const started = await p.locator("#p-meta").filter({ hasText: "laptop" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check(started, `${w}px: ▶ on laptop selects the new session on laptop`);
+      await p.locator("#issues-open").click();
+      await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 });
+    }
     await p.locator("#i-back").click();
     await p.locator("#spectra-open").click();
     check(await p.locator(".s-row").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Spectra view lists changes`);
@@ -109,7 +133,35 @@ try {
     await p.locator("#create-cancel").click();
     await p.getByRole("button", { name: "在 infra 新建 session" }).click();
     check(await p.locator("#create-launcher-wrap").isHidden(), `${w}px: no agent select for a host with one option`);
+    // infra lives on buildbox only: every online host is offered, and one without a row asks for a directory.
+    const infraHosts = await p.evaluate(() => ({
+      options: [...document.querySelectorAll("#create-host option")].map((o) => o.value),
+      value: document.querySelector("#create-host").value,
+      cwdShown: !document.querySelector("#create-cwd-wrap").hidden,
+    }));
+    check(infraHosts.options.join(",") === "buildbox,laptop,studio" && infraHosts.value === "buildbox" && !infraHosts.cwdShown, `${w}px: infra form offers every online host, buildbox preselected, no 目錄 (got ${JSON.stringify(infraHosts)})`);
+    await p.locator("#create-host").selectOption("laptop");
+    check((await p.locator("#create-cwd-wrap").isVisible()) && (await p.locator("#create-cwd").inputValue()) === "/Users/demo/code/infra", `${w}px: laptop shows 目錄 prefilled with infra's Claude Code dir, not the terminal's cwd`);
+    await p.locator("#create-cwd").fill("  ");
+    check(await p.locator("#create-submit").isDisabled(), `${w}px: an empty 目錄 disables 建立`);
+    await p.locator("#create-host").selectOption("buildbox");
+    check((await p.locator("#create-cwd-wrap").isHidden()) && (await p.locator("#create-submit").isEnabled()), `${w}px: back to buildbox hides 目錄 and enables 建立`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) {
+      await p.locator("#create-host").selectOption("laptop");
+      await p.locator("#create-form").screenshot({ path: `${OUT}create-cwd-${w}.png` });
+    }
     await p.locator("#create-cancel").click();
+    if (w === WIDTHS.at(-1)) {
+      // Create once in a named directory on a host without an infra row; the mock starts it in that directory.
+      await p.getByRole("button", { name: "在 infra 新建 session" }).click();
+      await p.locator("#create-host").selectOption("laptop");
+      await p.locator("#create-name").fill("infra 跨機試做");
+      await p.locator("#create-submit").click();
+      const made = await p.locator("#p-label").filter({ hasText: "infra 跨機試做" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check(made, `${w}px: creating on laptop with a directory selects the new session`);
+      await p.goto(PAGE);
+      await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    }
     if (w === WIDTHS.at(-1) && sel.shown) {
       // Create once, at the last width only, since it changes the mock's state.
       await p.getByRole("button", { name: "在 acme-web 新建 session" }).click();

@@ -286,6 +286,106 @@ test("create fails when the sibling has no directory", async () => {
   assert.ok(!calls.some((c) => c.startsWith("create")));
 });
 
+// ---------- create in a named directory ----------
+
+import { nodeDirs } from "../src/allowlist.ts";
+import { symlinkSync } from "node:fs";
+
+/** A real home under the temp dir (resolved, so macOS /var → /private/var does not matter). */
+function tmpHome() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "csr-cwd-")));
+  const home = join(base, "x");
+  mkdirSync(join(home, "git", "myAgent"), { recursive: true });
+  writeFileSync(join(home, "notes.txt"), "n");
+  const outside = join(base, "outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(home, "etc-link"));
+  mkdirSync(join(base, "xy", "git"), { recursive: true });
+  return { base, home, outside, dirs: nodeDirs(home) };
+}
+
+test("Session created in a named directory", async () => {
+  const { home, dirs } = tmpHome();
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", cwd: `${home}/git/myAgent`, text: "fix login" }), hc, undefined, undefined, undefined, dirs);
+  assert.deepEqual(r, { type: "result", id: "x", ok: true, data: { address: "t5a" }, origin: "o1" });
+  assert.deepEqual(calls, ["ls", `create ${home}/git/myAgent fix login -`]);
+});
+
+test("Create with a directory skips the target check", async () => {
+  const { home, dirs } = tmpHome();
+  const { hc } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", cwd: `${home}/git/myAgent` }), hc, undefined, undefined, undefined, dirs);
+  assert.equal(r?.ok, true);
+});
+
+test("Session for an issue in a named directory", async () => {
+  const { home, dirs } = tmpHome();
+  const { hc, calls } = fakeHc();
+  const { deps, started } = fakeIssueTool("https://github.com/fripig/myAgent.git");
+  const r = await handleCmd(cmd({ action: "create", cwd: `${home}/git/myAgent`, text: "#12 新增登入頁", issue: 12 }), hc, undefined, deps, undefined, dirs);
+  assert.equal(r?.ok, true);
+  assert.equal(calls.at(-1), `create ${home}/git/myAgent #12 新增登入頁 - ${GITHUB_PROMPT_12}`);
+  assert.deepEqual(started, [["git", "remote", "get-url", "origin"]]);
+});
+
+test("Directory with a target refused", async () => {
+  const { home, dirs } = tmpHome();
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", target: "t4x", cwd: `${home}/git/myAgent` }), hc, undefined, undefined, undefined, dirs);
+  assert.equal(r && !r.ok && r.error, "cwd_not_allowed");
+  assert.ok(!calls.some((c) => c.startsWith("get") || c.startsWith("create")));
+});
+
+test("Directory without a directory checker refused", async () => {
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", cwd: "/Users/x/git/myAgent" }), hc);
+  assert.equal(r && !r.ok && r.error, "cwd_not_allowed");
+  assert.ok(!calls.some((c) => c.startsWith("create")));
+});
+
+test("Directory check runs after the launcher and before the cap", async () => {
+  const { dirs } = tmpHome();
+  const { hc } = fakeHc();
+  const r = await handleCmd(cmd({ action: "create", cwd: "/nope", launcher: "bash" }), hc, undefined, undefined, undefined, dirs);
+  assert.equal(r && !r.ok && r.error, "launcher_not_allowed");
+  const many: HcTerminalRecord[] = Array.from({ length: 40 }, (_, i) => ({ address: `t${(i + 100).toString(36)}`, agent: "claude-code", state: "live" }));
+  const full = fakeHc({ ls: async () => many });
+  const r2 = await handleCmd(cmd({ action: "create", cwd: "/nope" }), full.hc, undefined, undefined, undefined, dirs);
+  assert.equal(r2 && !r2.ok && r2.error, "cwd_not_allowed");
+});
+
+test("directory checks example table", async () => {
+  const { base, home, dirs } = tmpHome();
+  // Spec rows use home /Users/x; here home is <base>/x, /tmp is <base>/outside.
+  const cases: [unknown, string | null][] = [
+    [`${home}/git/myAgent`, `${home}/git/myAgent`],
+    [home, home],
+    [`${home}/git/../git/myAgent`, `${home}/git/myAgent`],
+    [`${home}/git/nope`, null],
+    [`${home}/notes.txt`, null],
+    [`${home}/etc-link`, null],
+    [`${base}/xy/git`, null],
+    [`${base}/outside`, null],
+    ["git/myAgent", null],
+    ["", null],
+    [`${home}/a\nb`, null],
+    [[home], null],
+    [`${home}/${"a".repeat(1024)}`, null],
+  ];
+  for (const [cwd, want] of cases) {
+    const { hc, calls } = fakeHc();
+    const r = await handleCmd(cmd({ action: "create", cwd: cwd as string }), hc, undefined, undefined, undefined, dirs);
+    if (want === null) {
+      assert.equal(r && !r.ok && r.error, "cwd_not_allowed", JSON.stringify(cwd));
+      assert.ok(!calls.some((c) => c.startsWith("create")), JSON.stringify(cwd));
+    } else {
+      assert.equal(r?.ok, true, JSON.stringify(cwd));
+      assert.equal(calls.at(-1), `create ${want} - -`, JSON.stringify(cwd));
+    }
+  }
+});
+
 // ---------- close ----------
 
 test("Session closed", async () => {

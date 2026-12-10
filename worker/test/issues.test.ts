@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/issues.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asIssuesData, groupIssues, issueSessionName, issuesHeader, mentionedIssues, safeColor, sessionsForIssue } from "../src/dashboard/issues.ts";
+import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueSessionName, issueStartParams, issuesHeader, mentionedIssues, safeColor, sessionsForIssue } from "../src/dashboard/issues.ts";
 import { applyFrame, emptyModel } from "../src/dashboard/model.ts";
 import type { IssueBoard, IssueItem, Terminal } from "../../shared/protocol.ts";
 
@@ -111,4 +111,76 @@ test("a tagged session that mentions the issue is linked", () => {
     sessionsForIssue(m, "macbook", "/Users/x/git/myAgent", 12).map((s) => s.address),
     ["t70"],
   );
+});
+
+// ---------- start on any online host ----------
+
+function hostsModel(online: string[], offline: string[] = []) {
+  const m = emptyModel();
+  for (const host of online) applyFrame(m, { type: "agent", host, online: true });
+  for (const host of offline) applyFrame(m, { type: "agent", host, online: false });
+  return m;
+}
+
+const VIEW = { host: "macbook", target: "t4w" };
+
+test("Start for an issue: one online host, no select, target of the view's session", () => {
+  assert.deepEqual(issueHostChoice(hostsModel(["macbook"]), "macbook"), { hosts: ["macbook"], preselect: "macbook" });
+  assert.deepEqual(issueStartParams(VIEW, "macbook", "", 12, "新增登入頁"), { target: "t4w", text: "#12 新增登入頁", issue: 12 });
+});
+
+test("Start for an issue on another host: cwd from the directory, no target", () => {
+  assert.deepEqual(issueHostChoice(hostsModel(["macmini", "macbook"]), "macbook"), { hosts: ["macbook", "macmini"], preselect: "macbook" });
+  assert.deepEqual(issueStartParams(VIEW, "macmini", "/Users/x/git/myAgent", 12, "新增登入頁"), { cwd: "/Users/x/git/myAgent", text: "#12 新增登入頁", issue: 12 });
+});
+
+test("Back to the view's host hides the directory: target again, directory ignored", () => {
+  assert.equal(issueNeedsCwd(VIEW, "macmini"), true);
+  assert.equal(issueNeedsCwd(VIEW, "macbook"), false);
+  assert.deepEqual(issueStartParams(VIEW, "macbook", "/Users/x/git/myAgent", 12, "x"), { target: "t4w", text: "#12 x", issue: 12 });
+});
+
+test("issue start: directory trimmed; empty directory on another host gives nothing to send", () => {
+  assert.deepEqual(issueStartParams(VIEW, "macmini", "  /Users/y/src ", 7, "a"), { cwd: "/Users/y/src", text: "#7 a", issue: 7 });
+  assert.equal(issueStartParams(VIEW, "macmini", "  ", 7, "a"), null);
+});
+
+test("issue host select: the view's host offline preselects the first listed; none online offers none", () => {
+  assert.deepEqual(issueHostChoice(hostsModel(["studio", "laptop"], ["macbook"]), "macbook"), { hosts: ["laptop", "studio"], preselect: "laptop" });
+  assert.deepEqual(issueHostChoice(hostsModel([], ["macbook"]), "macbook"), { hosts: [], preselect: undefined });
+});
+
+// ---------- 目錄 prefill while the list loads ----------
+
+test("issue 目錄: shown before the list arrives, it is filled with root once the list loads", () => {
+  // Another host is picked while `issues` is still loading: shown, nothing to fill yet.
+  let s = issueCwdStep({ shown: false, prefilled: false }, true, undefined, "");
+  assert.deepEqual(s, { shown: true, prefilled: false, value: "" });
+  // The list arrives: the empty field gets root.
+  s = issueCwdStep(s, true, "/Users/x/git/myAgent", "");
+  assert.deepEqual(s, { shown: true, prefilled: true, value: "/Users/x/git/myAgent" });
+  // Later renders keep what the owner typed, even after clearing it.
+  assert.deepEqual(issueCwdStep(s, true, "/Users/x/git/myAgent", ""), { shown: true, prefilled: true });
+  assert.deepEqual(issueCwdStep(s, true, "/Users/x/git/myAgent", "/Users/y/src"), { shown: true, prefilled: true });
+});
+
+test("issue 目錄: typed before the list arrives, the owner's text is kept", () => {
+  const s = issueCwdStep({ shown: true, prefilled: false }, true, "/Users/x/git/myAgent", "/Users/y/src");
+  assert.deepEqual(s, { shown: true, prefilled: true });
+});
+
+test("issue 目錄: prefilled each time it becomes shown; hiding resets", () => {
+  const shown = issueCwdStep({ shown: false, prefilled: false }, true, "/r", "old");
+  assert.deepEqual(shown, { shown: true, prefilled: true, value: "/r" });
+  const hidden = issueCwdStep(shown, false, "/r", "/edited");
+  assert.deepEqual(hidden, { shown: false, prefilled: false });
+  assert.deepEqual(issueCwdStep(hidden, true, "/r", "/edited"), { shown: true, prefilled: true, value: "/r" });
+});
+
+test("issue start row: the host select needs two online hosts; the 目錄 field shows whenever another host is chosen", () => {
+  assert.deepEqual(issueStartOnShown(1, false), { row: false, hostSelect: false, cwd: false });
+  assert.deepEqual(issueStartOnShown(2, false), { row: true, hostSelect: true, cwd: false });
+  assert.deepEqual(issueStartOnShown(2, true), { row: true, hostSelect: true, cwd: true });
+  // The view's host is offline and one other host is online: no select, but the directory is visible and editable.
+  assert.deepEqual(issueStartOnShown(1, true), { row: true, hostSelect: false, cwd: true });
 });

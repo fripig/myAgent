@@ -162,7 +162,12 @@ const hosts = {
   buildbox: {
     // t3 puts acme-web on two hosts, so the create form shows a host select (buildbox offers one launch option).
     // The infra recap carries markup on purpose: check.mjs asserts it is shown as text.
-    terms: [t("t1", "infra / 1", "idle", 2, "infra", recap("terraform plan 有 3 筆變更，其中一筆說明含 <img src=x onerror=alert(1)>，等你確認後再 apply。", 3 * 60 * MIN + 10 * MIN)), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
+    terms: [t("t1", "infra / 1", "idle", 2, "infra", {
+        // The terminal's shell sits in ~ while Claude Code runs in ~/code/infra: the ＋ prefill must use dir.
+        cwd: HOME,
+        dir: `${HOME}/infra`,
+        ...recap("terraform plan 有 3 筆變更，其中一筆說明含 <img src=x onerror=alert(1)>，等你確認後再 apply。", 3 * 60 * MIN + 10 * MIN),
+      }), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
     screen: { t3: ["generic", "~/code/acme-web", "修好 CI 的快取設定"], t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
   },
 };
@@ -320,15 +325,20 @@ function startHost(host) {
         const options = h.launchers ?? [{ id: "claude", label: "Claude Code" }];
         const id = cmd.launcher ?? h.defaultLauncher ?? "claude";
         if (!options.some((o) => o.id === id)) return send({ type: "result", id: cmd.id, origin, ok: false, error: "launcher_not_allowed" });
+        // Either beside a sibling (`target`) or in a named directory (`cwd`), like the real agent.
+        if (cmd.cwd !== undefined && (target !== undefined || typeof cmd.cwd !== "string" || !cmd.cwd.startsWith(`${HOME}/`)))
+          return send({ type: "result", id: cmd.id, origin, ok: false, error: "cwd_not_allowed" });
         const sib = h.terms.find((x) => x.address === target);
+        if (cmd.cwd === undefined && !sib) return send({ type: "result", id: cmd.id, origin, ok: false, error: "target_not_allowed" });
+        const dir = cmd.cwd ?? sib.cwd;
         const address = `t${(h.terms.length + 20).toString(36)}`;
         const rec =
           id === "claude"
-            ? { address, agent: "claude-code", cwd: sib?.cwd ?? HOME, state: "live", status: "idle", turn: 0, ...(cmd.text ? { name: cmd.text } : {}) }
-            : { address, agent: "", cwd: sib?.cwd ?? HOME, state: "live", status: "", turn: 0, launcher: id, ...(cmd.text ? { name: cmd.text } : {}) };
+            ? { address, agent: "claude-code", cwd: dir, state: "live", status: "idle", turn: 0, ...(cmd.text ? { name: cmd.text } : {}) }
+            : { address, agent: "", cwd: dir, state: "live", status: "", turn: 0, launcher: id, ...(cmd.text ? { name: cmd.text } : {}) };
         if (sib?.where) rec.where = `${sib.where.split(" / ")[0]} / ${cmd.text ?? id}`;
         h.terms.push(rec);
-        h.screen[address] = ["generic", sib?.cwd?.replace(HOME, "~/code") ?? "~", cmd.text ?? "新 session"];
+        h.screen[address] = ["generic", dir.replace(HOME, "~/code"), cmd.text ?? "新 session"];
         ok(cmd, { address });
         return snapshot();
       }

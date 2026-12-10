@@ -386,6 +386,45 @@ test("Session created: a fresh snapshot follows the result, listing the new term
   agent.stop();
 });
 
+test("Session created in a named directory through the agent: its directory checker is used", async () => {
+  const sockets: ReturnType<typeof openWs>[] = [];
+  const dirsCreated: string[] = [];
+  const hc = {
+    ls: async () => lsFixture,
+    create: async (dir: string) => {
+      dirsCreated.push(dir);
+      return { address: "t5c" };
+    },
+  } as unknown as Hc;
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    attacher: noAttacher,
+    startEvents: quietEvents,
+    dirs: { home: "/Users/x", realDir: async (p) => (p === "/Users/x/git/myAgent" ? p : undefined) },
+    clock: new FakeClock(),
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  agent.start();
+  const { ws, sent } = sockets[0]!;
+  ws.readyState = 1;
+  ws.onopen?.({});
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  const before = sent.length;
+  ws.onmessage?.({ data: JSON.stringify({ type: "cmd", id: "n2", host: "macbook", origin: "u1", action: "create", cwd: "/Users/x/git/myAgent" }) });
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  const result = sent.slice(before).find((f) => f.type === "result");
+  assert.deepEqual(result?.data, { address: "t5c" });
+  assert.deepEqual(dirsCreated, ["/Users/x/git/myAgent"]);
+  agent.stop();
+});
+
 test("Periodic snapshots: an unchanged snapshot is not re-sent; a change, a status frame or a reconnect sends it again", async () => {
   const clock = new FakeClock();
   const sockets: ReturnType<typeof openWs>[] = [];
@@ -770,4 +809,99 @@ test("a terminal whose foreground pid has no Claude Code session file is not loo
   for (let i = 0; i < 5; i++) await next();
   assert.equal(gets, 2, `hc get runs again after ${NO_SESSION_RECHECK_MS} ms`);
   agent.stop();
+});
+
+// ---------- Claude Code directory in snapshots ----------
+
+const t6r = { address: "t6r", agent: "claude-code", cwd: "/Users/x/git/pts/newssite", state: "live", status: "idle", turn: 1 };
+const t6rGet = (t: string) => ({ address: t, cwd: "/Users/x/git/pts/newssite", foreground: { argv: ["claude"], cwd: "/Users/x/git/sideproject/myAgent", pid: 4242 } });
+
+test("Directory differs from the terminal's cwd: the snapshot carries Claude Code's own directory as dir", async () => {
+  const hc = { ls: async () => [t6r], get: async (t: string) => t6rGet(t) } as unknown as Hc;
+  for (const recap of [fakeRecaps(new Map()).reader, undefined]) {
+    const { agent, snaps } = await snapshotsWith(hc, recap as RecapReader);
+    agent.stop();
+    const t = snaps()[0]!.terminals[0]!;
+    assert.equal(t.cwd, "/Users/x/git/pts/newssite");
+    assert.equal(t.dir, "/Users/x/git/sideproject/myAgent", `recap reader ${recap ? "present" : "absent"}`);
+  }
+});
+
+test("One hc get per terminal: later snapshots reuse the directory, with or without the recap lookup", async () => {
+  for (const recap of [fakeRecaps(new Map(), new Set([4242])).reader, undefined]) {
+    let gets = 0;
+    let turn = 1;
+    const hc = { ls: async () => [{ ...t6r, turn }], get: async (t: string) => (gets++, t6rGet(t)) } as unknown as Hc;
+    const { agent, snaps, next } = await snapshotsWith(hc, recap as RecapReader);
+    assert.equal(gets, 1);
+    turn = 2;
+    await next();
+    agent.stop();
+    assert.equal(gets, 1, `no second hc get (recap reader ${recap ? "present" : "absent"})`);
+    assert.equal(snaps().at(-1)!.terminals[0]!.dir, "/Users/x/git/sideproject/myAgent");
+    assert.equal(snaps().at(-1)!.terminals[0]!.turn, 2);
+  }
+});
+
+test("Unlisted terminal forgets its directory: a terminal listed again at the same address is read again", async () => {
+  let gets = 0;
+  let listed = true;
+  const hc = { ls: async () => (listed ? [t6r] : []), get: async (t: string) => (gets++, t6rGet(t)) } as unknown as Hc;
+  const { agent, next } = await snapshotsWith(hc, undefined as unknown as RecapReader);
+  assert.equal(gets, 1);
+  listed = false;
+  await next();
+  listed = true;
+  await next();
+  agent.stop();
+  assert.equal(gets, 2);
+});
+
+test("Failed hc get leaves no directory, the snapshot is still sent, and the next snapshot tries again", async () => {
+  let gets = 0;
+  const hc = { ls: async () => [t6r], get: async () => (gets++, Promise.reject(new Error("hc failed"))) } as unknown as Hc;
+  const { agent, snaps, next, sent } = await snapshotsWith(hc, undefined as unknown as RecapReader);
+  assert.equal(snaps().length, 1);
+  assert.ok(!("dir" in snaps()[0]!.terminals[0]!));
+  assert.ok(onlySnapshots(sent));
+  await next();
+  agent.stop();
+  assert.equal(gets, 2);
+});
+
+test("A record without a directory is not read again", async () => {
+  let gets = 0;
+  const hc = {
+    ls: async () => [{ address: "t9", agent: "claude-code", state: "live", status: "idle", turn: 0 }],
+    get: async (t: string) => (gets++, { address: t, foreground: { argv: ["node"] } }),
+  } as unknown as Hc;
+  const { agent, snaps, next } = await snapshotsWith(hc, undefined as unknown as RecapReader);
+  for (let i = 0; i < 3; i++) await next();
+  agent.stop();
+  assert.equal(gets, 1);
+  assert.ok(!("dir" in snaps()[0]!.terminals[0]!));
+});
+
+test("Shell terminal carries no directory and gets no hc get", async () => {
+  let gets = 0;
+  const hc = {
+    ls: async () => [{ address: "t2", agent: "zsh", cwd: "/a", state: "live", status: "idle", turn: 0 }],
+    get: async (t: string) => (gets++, { address: t, foreground: { argv: ["claude"], cwd: "/b" } }),
+  } as unknown as Hc;
+  const { agent, snaps } = await snapshotsWith(hc, undefined as unknown as RecapReader);
+  agent.stop();
+  assert.equal(gets, 0);
+  assert.ok(!("dir" in snaps()[0]!.terminals[0]!));
+});
+
+test("Status event keeps the directory", () => {
+  const frames: StatusFrame[] = [];
+  const clock = new FakeClock();
+  const tracker = new StatusTracker((f) => frames.push(f), () => {}, clock);
+  tracker.setSnapshot([{ address: "t6r", agent: "claude-code", state: "live", status: "idle", dir: "/Users/x/git/sideproject/myAgent" }]);
+  clock.advance(1000);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t6r", data: { status: { state: "working" } } } }));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]!.terminal.status, "working");
+  assert.equal(frames[0]!.terminal.dir, "/Users/x/git/sideproject/myAgent");
 });

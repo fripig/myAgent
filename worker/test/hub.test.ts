@@ -144,6 +144,25 @@ describe("Command routing and results", () => {
     expect("launcher" in cmd).toBe(false);
     closeAll(mb, ui);
   });
+
+  it("Directory forwarded", async () => {
+    const mm = await connectAgent("bbb");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r4", host: "macmini", action: "create", cwd: "/Users/x/git/myAgent" }));
+    const cmd = await mm.next((f) => f.type === "cmd");
+    expect(cmd.cwd).toBe("/Users/x/git/myAgent");
+    expect("target" in cmd).toBe(false);
+    closeAll(mm, ui);
+  });
+
+  it("Non-string directory dropped", async () => {
+    const mb = await connectAgent("aaa");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r5", host: "macbook", action: "create", cwd: ["/Users/x"] }));
+    const cmd = await mb.next((f) => f.type === "cmd");
+    expect("cwd" in cmd).toBe(false);
+    closeAll(mb, ui);
+  });
 });
 
 describe("Agent offline handling per host", () => {

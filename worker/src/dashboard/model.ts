@@ -61,6 +61,8 @@ export interface Row {
   launcherLabel?: string;
   online: boolean;
   cwd: string;
+  /** Claude Code's own directory, when the host agent reported it (`cwd` is the terminal's). */
+  dir?: string;
   turn: number;
   workspace: string;
 }
@@ -183,6 +185,7 @@ function allRows(m: Model): Row[] {
         workspace: workspaceOf(t),
       };
       if (t.statusMsg) row.statusMsg = t.statusMsg;
+      if (typeof t.dir === "string" && t.dir !== "") row.dir = t.dir;
       if (typeof t.recap === "string" && t.recap !== "") {
         row.recap = t.recap;
         if (typeof t.recapAt === "number" && Number.isFinite(t.recapAt)) row.recapAt = t.recapAt;
@@ -368,9 +371,43 @@ export function launcherChoices(m: Model, host: string): { options: LauncherInfo
   return { options: h.launchers, selected };
 }
 
-/** The `create` fields: `text` only for a non-empty name, `launcher` only when the select was shown. */
-export function createParams(target: string, name: string, launcher: string | undefined): { target: string; text?: string; launcher?: string } {
-  const p: { target: string; text?: string; launcher?: string } = { target };
+/** Every online host, A→Z: where a new session can start (beside a sibling, or in a named directory). */
+export function onlineHosts(m: Model): string[] {
+  return [...m.hosts].filter(([, h]) => h.online).map(([name]) => name).sort();
+}
+
+/** The "＋" form's host select: every online host, preselecting the first with a row in the group, else the first listed. */
+export function createHostChoice(m: Model, g: Group): { hosts: string[]; preselect: string | undefined } {
+  const hosts = onlineHosts(m);
+  return { hosts, preselect: createHostsFor(g)[0] ?? hosts[0] };
+}
+
+/** True when `host` has no online row in the group, so the form asks for a directory. */
+export function needsCwd(g: Group, host: string): boolean {
+  return siblingFor(g, host) === undefined;
+}
+
+/** The 目錄 field's starting value: the group's first row in shown order, its Claude Code `dir`, else its `cwd`. */
+export function cwdPrefill(g: Group): string {
+  const first = g.rows[0];
+  return first?.dir ?? first?.cwd ?? "";
+}
+
+/** Where `create` starts on `host`: beside its first row in the group, else in the trimmed directory; null when that is empty. */
+export function createDestination(g: Group, host: string, cwd: string): { target: string } | { cwd: string } | null {
+  const sibling = siblingFor(g, host);
+  if (sibling) return { target: sibling.address };
+  const dir = cwd.trim();
+  return dir ? { cwd: dir } : null;
+}
+
+/** The `create` fields: `target` or `cwd`, `text` only for a non-empty name, `launcher` only when the select was shown. */
+export function createParams(
+  to: string | { target: string } | { cwd: string },
+  name: string,
+  launcher: string | undefined,
+): { target?: string; cwd?: string; text?: string; launcher?: string } {
+  const p: { target?: string; cwd?: string; text?: string; launcher?: string } = typeof to === "string" ? { target: to } : { ...to };
   const trimmed = name.trim();
   if (trimmed) p.text = trimmed;
   if (launcher !== undefined) p.launcher = launcher;

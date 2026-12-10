@@ -1,7 +1,7 @@
 // Issue view logic, kept free of the DOM so it can be tested with `node --test`.
 
 import { LIMITS, NO_STATUS, terminalLabel, type IssueBoard, type IssueItem, type IssuesData } from "../../../shared/protocol.ts";
-import { isListed, type Model } from "./model.ts";
+import { isListed, onlineHosts, type Model } from "./model.ts";
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 
@@ -95,4 +95,55 @@ export function sessionsForIssue(m: Model, host: string, root: string, id: numbe
 export function issueSessionName(id: number, title: string): string {
   const chars = [...`#${id} ${title}`];
   return chars.length <= LIMITS.maxSessionNameChars ? chars.join("") : `${chars.slice(0, LIMITS.maxSessionNameChars - 1).join("")}…`;
+}
+
+/** The issue view's host select: every online host, the view's own preselected (the first listed when it is offline). */
+export function issueHostChoice(m: Model, viewHost: string): { hosts: string[]; preselect: string | undefined } {
+  const hosts = onlineHosts(m);
+  return { hosts, preselect: hosts.includes(viewHost) ? viewHost : hosts[0] };
+}
+
+/** True when ▶ would start on another host than the view's, so the view asks for a directory. */
+export function issueNeedsCwd(view: { host: string }, chosen: string): boolean {
+  return chosen !== view.host;
+}
+
+/** The `create` fields for ▶: beside the view's session on its own host, else in the trimmed directory; null when that is empty. */
+export function issueStartParams(
+  view: { host: string; target: string },
+  chosen: string,
+  cwd: string,
+  id: number,
+  title: string,
+): { target?: string; cwd?: string; text: string; issue: number } | null {
+  const text = issueSessionName(id, title);
+  if (!issueNeedsCwd(view, chosen)) return { target: view.target, text, issue: id };
+  const dir = cwd.trim();
+  return dir ? { cwd: dir, text, issue: id } : null;
+}
+
+/**
+ * The issue view's 目錄 field for one render. It is prefilled with the list's `root` when it becomes shown, or, when it
+ * was shown before the list loaded, once the list arrives while it is still empty; after that the owner's text is kept.
+ * `value` is set only when the field must be overwritten.
+ */
+export function issueCwdStep(
+  state: { shown: boolean; prefilled: boolean },
+  needed: boolean,
+  root: string | undefined,
+  current: string,
+): { shown: boolean; prefilled: boolean; value?: string } {
+  if (!needed) return { shown: false, prefilled: false };
+  if (!state.shown) return root === undefined ? { shown: true, prefilled: false, value: "" } : { shown: true, prefilled: true, value: root };
+  if (state.prefilled || root === undefined) return { shown: true, prefilled: state.prefilled };
+  return current.trim() === "" ? { shown: true, prefilled: true, value: root } : { shown: true, prefilled: true };
+}
+
+/**
+ * What the issue view's start row shows: the host select only with two or more online hosts, the 目錄 field whenever
+ * the chosen host is not the view's (even as the only online host), and the row when either is shown.
+ */
+export function issueStartOnShown(hosts: number, needsCwd: boolean): { row: boolean; hostSelect: boolean; cwd: boolean } {
+  const hostSelect = hosts >= 2;
+  return { row: hostSelect || needsCwd, hostSelect, cwd: needsCwd };
 }

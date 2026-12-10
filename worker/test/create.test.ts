@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createFeedback, createHostsFor, createParams, emptyModel, launcherChoices, siblingFor, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createDestination, createFeedback, createHostChoice, createHostsFor, createParams, cwdPrefill, emptyModel, launcherChoices, needsCwd, siblingFor, view } from "../src/dashboard/model.ts";
 import type { Terminal } from "../../shared/protocol.ts";
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
@@ -141,4 +141,75 @@ test("Launcher refused", () => {
   const r = { type: "result" as const, id: "x", ok: false as const, error: "launcher_not_allowed" as const };
   assert.equal(afterCreate(r).closeForm, false);
   assert.equal(createFeedback(r).text, "launcher_not_allowed");
+});
+
+// ---------- any online host ----------
+
+test("Create in a one-host workspace: one online host, no directory, target of the first row", () => {
+  const m = model({ macbook: [term({ address: "t4c", where: "newssite / Claude Code" }), term({ address: "t48", where: "newssite / #303 GeneApi" })] });
+  const g = group(view(m), "newssite");
+  assert.deepEqual(createHostChoice(m, g), { hosts: ["macbook"], preselect: "macbook" });
+  assert.equal(needsCwd(g, "macbook"), false);
+  assert.deepEqual(createDestination(g, "macbook", ""), { target: "t48" });
+  assert.deepEqual(createParams(createDestination(g, "macbook", "")!, "review #303", undefined), { target: "t48", text: "review #303" });
+});
+
+test("Workspace on two hosts: both listed, neither needs a directory", () => {
+  const m = model({
+    macmini: [term({ address: "t6", where: "pts news site / main" })],
+    macbook: [term({ address: "t9", where: "pts news site / x" })],
+  });
+  const g = group(view(m), "pts news site");
+  assert.deepEqual(createHostChoice(m, g), { hosts: ["macbook", "macmini"], preselect: "macbook" });
+  assert.equal(needsCwd(g, "macbook"), false);
+  assert.equal(needsCwd(g, "macmini"), false);
+  assert.deepEqual(createDestination(g, "macmini", "/ignored"), { target: "t6" });
+});
+
+test("Create on a host without a row in the group: directory prefilled from the first row's cwd", () => {
+  const m = model({
+    macbook: [term({ address: "t4w", where: "myAgent / main", cwd: "/Users/x/git/myAgent" })],
+    macmini: [term({ address: "t1", where: "other / x", cwd: "/Users/x/git/other" })],
+  });
+  const g = group(view(m), "myAgent");
+  assert.deepEqual(createHostChoice(m, g), { hosts: ["macbook", "macmini"], preselect: "macbook" });
+  assert.equal(needsCwd(g, "macmini"), true);
+  assert.equal(cwdPrefill(g), "/Users/x/git/myAgent");
+  assert.deepEqual(createParams(createDestination(g, "macmini", cwdPrefill(g))!, "", undefined), { cwd: "/Users/x/git/myAgent" });
+});
+
+test("Edited directory is sent trimmed; an empty one gives no destination", () => {
+  const m = model({ macbook: [term({ address: "t4w", where: "myAgent / main", cwd: "/Users/x/git/myAgent" })], macmini: [] });
+  const g = group(view(m), "myAgent");
+  assert.deepEqual(createDestination(g, "macmini", "  /Users/y/src/myAgent "), { cwd: "/Users/y/src/myAgent" });
+  assert.equal(createDestination(g, "macmini", "   "), null);
+});
+
+test("Group whose hosts are all offline: other online host offered with the directory prefilled", () => {
+  const m = model({ macmini: [term({ address: "t1", where: "openab / 1", cwd: "/Users/x/git/openab" })], macbook: [] }, ["macmini"]);
+  const g = group(view(m), "openab");
+  assert.deepEqual(createHostChoice(m, g), { hosts: ["macbook"], preselect: "macbook" });
+  assert.equal(needsCwd(g, "macbook"), true);
+  assert.equal(cwdPrefill(g), "/Users/x/git/openab");
+});
+
+test("No host online: no hosts to offer", () => {
+  const m = model({ macmini: [term({ address: "t1", where: "openab / 1" })] }, ["macmini"]);
+  assert.deepEqual(createHostChoice(m, group(view(m), "openab")), { hosts: [], preselect: undefined });
+});
+
+test("Directory refused: cwd_not_allowed keeps the form open and shows the code", () => {
+  const r = { type: "result" as const, id: "x", ok: false as const, error: "cwd_not_allowed" as const };
+  assert.deepEqual(afterCreate(r), { closeForm: false });
+  assert.equal(createFeedback(r).text, "cwd_not_allowed");
+});
+
+test("Prefill uses the Claude Code directory: dir wins over the terminal's cwd", () => {
+  const m = model({
+    macbook: [term({ address: "t6r", where: "myAgent / 1", cwd: "/Users/x/git/pts/newssite", dir: "/Users/x/git/sideproject/myAgent" })],
+    macmini: [],
+  });
+  const g = group(view(m), "myAgent");
+  assert.equal(needsCwd(g, "macmini"), true);
+  assert.equal(cwdPrefill(g), "/Users/x/git/sideproject/myAgent");
 });

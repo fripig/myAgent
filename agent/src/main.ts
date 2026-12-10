@@ -9,6 +9,7 @@ import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
 import { parseLaunchers, type LauncherSet } from "./launchers.ts";
 import { createRecapReader } from "./recap.ts";
+import { nodeDirs } from "./allowlist.ts";
 import { AGENT_VERSION, startupLine } from "./version.ts";
 
 const DEFAULT_CONFIG = join(homedir(), ".config", "claude-session-remote", "agent.json");
@@ -70,6 +71,7 @@ const agent = new Agent({
   issues: { tool: createTool(execProcessRunner()) },
   launchers,
   recap: createRecapReader(homedir()),
+  dirs: nodeDirs(homedir()),
 });
 agent.start();
 

@@ -35,6 +35,8 @@ export const LIMITS = {
   maxWatches: 4,
   /** `create` is refused at or above this many live local Claude Code terminals (22 measured on the MacBook, 2026-12-03). */
   maxClaudeSessions: 40,
+  /** Maximum characters in a directory given to `create` as `cwd`. */
+  maxCwdChars: 1024,
   /** Maximum characters in a session name given to `create`. */
   maxSessionNameChars: 64,
   /** How long the agent gathers a watch stream's output before sending one `term` frame. */
@@ -85,7 +87,8 @@ export type ErrorCode =
   | "mouse_not_allowed"
   | "issues_failed"
   | "spectra_failed"
-  | "launcher_not_allowed";
+  | "launcher_not_allowed"
+  | "cwd_not_allowed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -105,6 +108,8 @@ export interface Terminal {
   recap?: string;
   /** When Claude Code wrote `recap`, epoch milliseconds. */
   recapAt?: number;
+  /** Claude Code's own working directory (what `create` beside it uses); `cwd` is the terminal's. Only on `claude-code` terminals. */
+  dir?: string;
 }
 
 export const MOUSE_KINDS = ["press", "release", "wheel-up", "wheel-down"] as const;
@@ -132,6 +137,8 @@ export interface CmdFrame {
   issue?: number;
   /** Launcher id for `create`; the host maps it to a program from its own config. */
   launcher?: string;
+  /** Directory for `create` without a `target`; the host agent checks it is a directory under its home. */
+  cwd?: string;
   origin?: string;
 }
 

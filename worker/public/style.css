@@ -190,6 +190,11 @@ button:disabled, textarea:disabled { opacity: 0.45; cursor: not-allowed; }
 .chip { flex: none; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 600; }
 .issues { overflow: auto; }
 .i-status { margin: 0; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+.i-start-on { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 0; }
+.i-start-on label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); min-width: 0; }
+.i-start-on #i-cwd-wrap { flex: 1 1 220px; }
+.i-start-on input, .i-start-on select { font: inherit; color: var(--text, inherit); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.i-start-on input { flex: 1; }
 .i-status[data-kind="error"] { color: var(--danger); font-family: var(--mono); font-size: 12px; }
 .i-groups { padding: 4px 12px 24px; }
 .i-group h2 { margin: 14px 0 6px; }

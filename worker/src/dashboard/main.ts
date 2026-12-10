@@ -18,7 +18,7 @@ import {
 import { createScreen, type Screen } from "./screen.ts";
 import { createPushControl } from "./push.ts";
 import { sessionFromQuery, type OpenSessionMessage } from "./notify.ts";
-import { asIssuesData, groupIssues, issueSessionName, issuesHeader, sessionsForIssue } from "./issues.ts";
+import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueStartParams, issuesHeader, sessionsForIssue } from "./issues.ts";
 import {
   asSpectraData,
   commandText,
@@ -86,7 +86,11 @@ import {
   expandAll,
   groupSummary,
   toggleCollapsed,
-  createHostsFor,
+  createDestination,
+  createHostChoice,
+  cwdPrefill,
+  needsCwd,
+  onlineHosts,
   createParams,
   launcherChoices,
   emptyModel,
@@ -95,7 +99,6 @@ import {
   parsePrefs,
   reconnectDelay,
   serializePrefs,
-  siblingFor,
   termBytes,
   view,
   watchPlan,
@@ -211,6 +214,8 @@ function cmd(
     key?: string;
     mouse?: MouseEvent;
     issue?: number;
+    launcher?: string;
+    cwd?: string;
   } = {},
   timeoutMs: number = LIMITS.resultTimeoutMs,
 ): Promise<ResultFrame> {
@@ -385,7 +390,7 @@ function render() {
       toggle.append(caret, name, state);
       toggle.onclick = () => setOptions(toggleCollapsed(opts, collapseKey(opts.groupBy, g.key)));
       h.append(toggle);
-      if (opts.groupBy === "workspace" && createHostsFor(g).length > 0) {
+      if (opts.groupBy === "workspace" && onlineHosts(model).length > 0) {
         const add = document.createElement("button");
         add.type = "button";
         add.className = "add";
@@ -943,22 +948,33 @@ function creatingGroup() {
 /** Keep the host select in step with the hosts that can still start a session in that workspace. */
 function syncCreateHosts() {
   const g = creatingGroup();
-  const hosts = g ? createHostsFor(g) : [];
+  const { hosts, preselect } = g ? createHostChoice(model, g) : { hosts: [], preselect: undefined };
   const select = $<HTMLSelectElement>("create-host");
   const current = select.value;
   if ([...select.options].map((o) => o.value).join("\n") !== hosts.join("\n")) {
     select.replaceChildren(...hosts.map((h) => new Option(h, h)));
-    if (hosts.includes(current)) select.value = current;
+    select.value = hosts.includes(current) ? current : (preselect ?? "");
   }
   $("create-host-wrap").hidden = hosts.length < 2;
-  $<HTMLButtonElement>("create-submit").disabled = createBusy || hosts.length === 0;
-  syncCreateLaunchers(g ? creatingHost(g) : undefined);
+  const host = g ? creatingHost(g) : undefined;
+  syncCreateCwd(g, host);
+  syncCreateLaunchers(host);
 }
 
 /** The host the form would create on now: the host select when it is shown, else the only host. */
 function creatingHost(g: Group): string | undefined {
-  const hosts = createHostsFor(g);
+  const { hosts } = createHostChoice(model, g);
   return hosts.length > 1 ? $<HTMLSelectElement>("create-host").value : hosts[0];
+}
+
+/** Show the 目錄 field for a host without a row in the group (prefilled each time it appears) and gate 建立 on it. */
+function syncCreateCwd(g: Group | undefined, host: string | undefined) {
+  const wrap = $("create-cwd-wrap");
+  const input = $<HTMLInputElement>("create-cwd");
+  const needed = Boolean(g && host && needsCwd(g, host));
+  if (needed && wrap.hidden) input.value = cwdPrefill(g!);
+  wrap.hidden = !needed;
+  $<HTMLButtonElement>("create-submit").disabled = createBusy || !host || (needed && input.value.trim() === "");
 }
 
 /** Host whose launch options the agent select shows; a different host rebuilds it with that host's default. */
@@ -989,6 +1005,9 @@ function openCreate(key: string) {
   createBusy = false;
   $("create-title").textContent = `在 ${key} 新建 session`;
   $<HTMLInputElement>("create-name").value = "";
+  // Rebuilt by syncCreateHosts with this group's preselected host and, when needed, a fresh 目錄 prefill.
+  $<HTMLSelectElement>("create-host").replaceChildren();
+  $("create-cwd-wrap").hidden = true;
   setCreateStatus("none");
   $("create-form").hidden = false;
   launcherSelectHost = undefined;
@@ -1005,13 +1024,13 @@ function closeCreate() {
 async function submitCreate() {
   const g = creatingGroup();
   const host = g ? creatingHost(g) : undefined;
-  const sibling = g && host ? siblingFor(g, host) : undefined;
-  if (!host || !sibling) {
-    setCreateStatus("error", "target_not_allowed");
+  const dest = g && host ? createDestination(g, host, $<HTMLInputElement>("create-cwd").value) : null;
+  if (!host || !dest) {
+    setCreateStatus("error", g && host && needsCwd(g, host) ? "cwd_not_allowed" : "target_not_allowed");
     return;
   }
   const launcher = $("create-launcher-wrap").hidden ? undefined : $<HTMLSelectElement>("create-launcher").value;
-  const params = createParams(sibling.address, $<HTMLInputElement>("create-name").value, launcher);
+  const params = createParams(dest, $<HTMLInputElement>("create-name").value, launcher);
   createBusy = true;
   syncCreateHosts();
   setCreateStatus("pending", "建立中…");
@@ -1055,9 +1074,10 @@ function wireCreateAndClose() {
     if (!createBusy) void submitCreate();
   };
   $("create-cancel").onclick = () => closeCreate();
-  $("create-host").onchange = () => {
+  $("create-host").onchange = () => syncCreateHosts();
+  $("create-cwd").oninput = () => {
     const g = creatingGroup();
-    syncCreateLaunchers(g ? creatingHost(g) : undefined);
+    syncCreateCwd(g, g ? creatingHost(g) : undefined);
   };
   // Close needs two taps within 3 s, like interrupt.
   const close = $<HTMLButtonElement>("close");
@@ -1099,6 +1119,10 @@ interface IssueViewState {
   collapsed: Set<string> | null;
   starting: boolean;
   startError?: string;
+  /** Host ▶ starts on; undefined until the host select picks one (the view's host when online). */
+  chosen?: string;
+  /** Whether the 目錄 field was shown at the last render, and whether it got the list's root since it appeared. */
+  cwd: { shown: boolean; prefilled: boolean };
 }
 
 let issueView: IssueViewState | null = null;
@@ -1107,7 +1131,7 @@ const errorText = (r: ResultFrame): string => (r.ok ? "" : r.detail ? `${r.error
 
 function openIssues() {
   if (!selected) return;
-  issueView = { host: selected.host, target: selected.address, seq: 0, loading: false, collapsed: null, starting: false };
+  issueView = { host: selected.host, target: selected.address, seq: 0, loading: false, collapsed: null, starting: false, cwd: { shown: false, prefilled: false } };
   void loadIssues();
 }
 
@@ -1138,13 +1162,20 @@ async function startIssue(issue: IssueItem) {
   v.starting = true;
   v.startError = undefined;
   render();
-  const r = await cmd(v.host, "create", { target: v.target, text: issueSessionName(issue.id, issue.title), issue: issue.id });
+  const host = v.chosen;
+  const params = host ? issueStartParams(v, host, $<HTMLInputElement>("i-cwd").value, issue.id, issue.title) : null;
+  if (!host || !params) {
+    v.starting = false;
+    render();
+    return;
+  }
+  const r = await cmd(host, "create", params);
   if (issueView !== v) return;
   v.starting = false;
   const next = afterCreate(r);
   if (next.select) {
     showListFeedback(createFeedback(r));
-    select(v.host, next.select);
+    select(host, next.select);
     return;
   }
   v.startError = createFeedback(r).text;
@@ -1158,7 +1189,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   return e;
 }
 
-function issueRow(v: IssueViewState, issue: IssueItem, root: string, online: boolean): HTMLLIElement {
+function issueRow(v: IssueViewState, issue: IssueItem, root: string, canStart: boolean): HTMLLIElement {
   const li = el("li", "i-issue");
   const line = el("div", "i-line");
   let id: HTMLElement;
@@ -1176,7 +1207,7 @@ function issueRow(v: IssueViewState, issue: IssueItem, root: string, online: boo
   const start = el("button", "i-start", "▶");
   start.type = "button";
   start.setAttribute("aria-label", `為 #${issue.id} 開新 session`);
-  start.disabled = !online || v.starting;
+  start.disabled = !canStart || v.starting;
   start.onclick = () => void startIssue(issue);
   line.append(id, title, start);
   li.append(line);
@@ -1215,6 +1246,7 @@ function renderIssues() {
   status.dataset.kind = msg?.[0] ?? "";
   status.textContent = msg?.[1] ?? "";
 
+  const canStart = syncIssueStartOn(v);
   const box = $("i-groups");
   if (!v.data) {
     box.replaceChildren();
@@ -1241,7 +1273,7 @@ function renderIssues() {
       sec.append(h);
       if (!collapsed.has(g.status)) {
         const ul = el("ul", "rows");
-        ul.append(...g.issues.map((i) => issueRow(v, i, data.root, online)));
+        ul.append(...g.issues.map((i) => issueRow(v, i, data.root, canStart)));
         sec.append(ul);
       }
       return sec;
@@ -1249,9 +1281,40 @@ function renderIssues() {
   );
 }
 
+/**
+ * The host select (every online host, when more than one) and the 目錄 field for another host, prefilled with the
+ * list's root each time it appears (or once the list loads, when it appeared first). Returns whether ▶ can start now.
+ */
+function syncIssueStartOn(v: IssueViewState): boolean {
+  const { hosts, preselect } = issueHostChoice(model, v.host);
+  if (v.chosen === undefined || !hosts.includes(v.chosen)) v.chosen = preselect;
+  const select = $<HTMLSelectElement>("i-host");
+  if ([...select.options].map((o) => o.value).join("\n") !== hosts.join("\n")) select.replaceChildren(...hosts.map((h) => new Option(h, h)));
+  select.value = v.chosen ?? "";
+  const input = $<HTMLInputElement>("i-cwd");
+  const needed = v.chosen !== undefined && issueNeedsCwd(v, v.chosen);
+  const { value, ...cwd } = issueCwdStep(v.cwd, needed, v.data?.root, input.value);
+  if (value !== undefined) input.value = value;
+  v.cwd = cwd;
+  const shown = issueStartOnShown(hosts.length, needed);
+  $("i-start-on").hidden = !shown.row;
+  $("i-host-wrap").hidden = !shown.hostSelect;
+  $("i-cwd-wrap").hidden = !shown.cwd;
+  const connected = ws?.readyState === WebSocket.OPEN;
+  return connected && v.chosen !== undefined && Boolean(v.data) && (!needed || input.value.trim() !== "");
+}
+
 function wireIssues() {
   $("issues-open").onclick = () => openIssues();
   $("i-refresh").onclick = () => void loadIssues();
+  $("i-host").onchange = () => {
+    if (!issueView) return;
+    issueView.chosen = $<HTMLSelectElement>("i-host").value;
+    render();
+  };
+  $("i-cwd").oninput = () => {
+    if (issueView) render();
+  };
   $("i-back").onclick = () => {
     issueView = null;
     render();

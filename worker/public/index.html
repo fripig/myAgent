@@ -74,6 +74,7 @@
             <strong id="create-title"></strong>
             <input id="create-name" type="text" maxlength="64" placeholder="名稱（選填）" aria-label="新 session 名稱" autocomplete="off" />
             <label id="create-host-wrap" hidden>主機 <select id="create-host"></select></label>
+            <label id="create-cwd-wrap" hidden>目錄 <input id="create-cwd" type="text" maxlength="1024" aria-label="新 session 的目錄" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
             <label id="create-launcher-wrap" hidden>Agent <select id="create-launcher"></select></label>
             <div class="create-actions">
               <button id="create-cancel" type="button" class="link">取消</button>
@@ -147,6 +148,10 @@
             <span id="i-meta" class="meta"></span>
           </div>
           <button id="i-refresh" class="chip" type="button">重新整理</button>
+        </div>
+        <div id="i-start-on" class="i-start-on" hidden>
+          <label id="i-host-wrap">開在 <select id="i-host" aria-label="新 session 的主機"></select></label>
+          <label id="i-cwd-wrap" hidden>目錄 <input id="i-cwd" type="text" maxlength="1024" aria-label="新 session 的目錄" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
         </div>
         <p id="i-status" class="i-status" role="status" aria-live="polite" hidden></p>
         <div id="i-groups" class="i-groups"></div>

@@ -3,7 +3,7 @@
 import { createInterface } from "node:readline";
 import type { ChildProcess } from "node:child_process";
 import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
-import { handleCmd, taggedTerminals, type IssueDeps } from "./allowlist.ts";
+import { handleCmd, siblingDir, taggedTerminals, type DirCheck, type IssueDeps } from "./allowlist.ts";
 import { launcherInfo, parseLaunchers, type LauncherSet } from "./launchers.ts";
 import { NAME_LABEL } from "./hc.ts";
 import { TermWatcher } from "./watch.ts";
@@ -60,6 +60,8 @@ export interface AgentDeps {
   issues?: IssueDeps;
   /** Launch options from the config; default: the built-in Claude Code only. */
   launchers?: LauncherSet;
+  /** Checks a `create` directory against the home directory; without it `create` with `cwd` is refused. */
+  dirs?: DirCheck;
   /** Reads Claude Code recaps for snapshots; without it no terminal carries a recap. */
   recap?: RecapReader;
   clock?: Clock;
@@ -91,6 +93,8 @@ export class Agent {
   private lastSnapshotKey: string | null = null;
   /** Foreground pid of each Claude Code terminal, whether it had a session file, and when `hc get` gave it. */
   private recapPids = new Map<string, { pid: number; session: boolean; at: number }>();
+  /** Claude Code's directory per address from the last successful `hc get` (null: that record had none). */
+  private claudeDirs = new Map<string, string | null>();
   private stopped = false;
   readonly tracker: StatusTracker;
   private readonly clock: Clock;
@@ -212,7 +216,7 @@ export class Agent {
   }
 
   private async onCmd(frame: CmdFrame): Promise<void> {
-    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues, this.launchers);
+    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues, this.launchers, this.deps.dirs);
     if (result) this.sendFrame(result);
     // A created or closed terminal changes the list: send it now rather than at the next minute.
     if (result?.ok && (frame.action === "create" || frame.action === "close")) await this.refreshSnapshot();
@@ -249,6 +253,7 @@ export class Agent {
           if (r.status !== "blocked") return r;
           try {
             const full = await this.deps.hc.get(r.address);
+            if (r.agent === "claude-code") this.keepDir(r.address, full);
             return { ...r, status: full.status ?? r.status };
           } catch {
             return r;
@@ -259,9 +264,12 @@ export class Agent {
       this.log(`snapshot failed: ${String(err)}`);
       return;
     }
+    await this.lookupDirs(records);
     records = records.map((r) => {
       const recap = r.launcher === undefined ? recaps.get(r.address) : undefined;
-      return recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+      const withRecap = recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+      const dir = r.agent === "claude-code" ? this.claudeDirs.get(r.address) : undefined;
+      return dir ? { ...withRecap, dir } : withRecap;
     });
     const snap = { ...this.tracker.setSnapshot(records), launchers: launcherInfo(this.launchers), defaultLauncher: this.launchers.defaultLauncher };
     const key = JSON.stringify(snap.terminals);
@@ -308,11 +316,39 @@ export class Agent {
     if (known && (await reader.hasSession(known.pid))) return known.pid;
     if (known && !known.session && this.clock.now() - known.at < NO_SESSION_RECHECK_MS) return undefined;
     this.recapPids.delete(address);
-    const fg = (await this.deps.hc.get(address)).foreground as { pid?: unknown } | null | undefined;
+    const rec = await this.deps.hc.get(address);
+    this.keepDir(address, rec);
+    const fg = rec.foreground as { pid?: unknown } | null | undefined;
     if (typeof fg?.pid !== "number") return undefined;
     const session = await reader.hasSession(fg.pid);
     this.recapPids.set(address, { pid: fg.pid, session, at: this.clock.now() });
     return session ? fg.pid : undefined;
+  }
+
+  /** Remember the directory `create` would use beside this Claude Code terminal (or that it has none). */
+  private keepDir(address: string, rec: HcTerminalRecord): void {
+    this.claudeDirs.set(address, siblingDir(rec) ?? null);
+  }
+
+  /**
+   * Read with `hc get` each listed Claude Code terminal not read yet; forget unlisted ones. A failed
+   * `hc get` keeps nothing, so the next snapshot tries again. A Claude Code process keeps its directory.
+   */
+  private async lookupDirs(records: HcTerminalRecord[]): Promise<void> {
+    const claude = records.filter((r) => r.agent === "claude-code");
+    const listed = new Set(claude.map((r) => r.address));
+    for (const a of this.claudeDirs.keys()) if (!listed.has(a)) this.claudeDirs.delete(a);
+    await Promise.all(
+      claude
+        .filter((r) => !this.claudeDirs.has(r.address))
+        .map(async (r) => {
+          try {
+            this.keepDir(r.address, await this.deps.hc.get(r.address));
+          } catch {
+            // no directory this time; the next snapshot asks again
+          }
+        }),
+    );
   }
 
   private scheduleRefresh(): void {

@@ -1,6 +1,8 @@
 // The only way a command from the hub reaches herdr-core. Enforced here, on the host, so that a
 // compromised Worker or dashboard still cannot get past it.
 
+import { realpathSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type MouseEvent, type ResultFrame } from "../../shared/protocol.ts";
 import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
@@ -46,6 +48,47 @@ export function siblingDir(rec: HcTerminalRecord): string | undefined {
   const argv0 = Array.isArray(fg?.argv) && typeof fg.argv[0] === "string" ? fg.argv[0] : "";
   if (/(^|\/)claude$/.test(argv0) && typeof fg?.cwd === "string" && fg.cwd !== "") return fg.cwd;
   return typeof rec.cwd === "string" && rec.cwd !== "" ? rec.cwd : undefined;
+}
+
+/** Resolves a browser-supplied `create` directory; injected so tests need no real home. */
+export interface DirCheck {
+  /** The agent user's home directory, symlinks resolved. */
+  home: string;
+  /** The real path of `path` when it names an existing directory, else undefined. */
+  realDir(path: string): Promise<string | undefined>;
+}
+
+/** The real filesystem under `home` (resolved once here). */
+export function nodeDirs(home: string): DirCheck {
+  let resolvedHome: string;
+  try {
+    resolvedHome = realpathSync(home);
+  } catch {
+    resolvedHome = home;
+  }
+  return {
+    home: resolvedHome,
+    realDir: async (path) => {
+      try {
+        const real = await realpath(path);
+        return (await stat(real)).isDirectory() ? real : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+/**
+ * The directory a `create` with `cwd` runs in: an absolute, control-free path of at most
+ * `LIMITS.maxCwdChars` characters whose real path is a directory at or under home. Undefined means `cwd_not_allowed`.
+ */
+export async function allowedCwd(cwd: unknown, dirs: DirCheck | undefined): Promise<string | undefined> {
+  if (!dirs || typeof cwd !== "string" || !cwd.startsWith("/") || NAME_FORBIDDEN.test(cwd)) return undefined;
+  if ([...cwd].length > LIMITS.maxCwdChars) return undefined;
+  const real = await dirs.realDir(cwd);
+  if (real === undefined) return undefined;
+  return real === dirs.home || real.startsWith(`${dirs.home}/`) ? real : undefined;
 }
 
 const BUILTIN_LAUNCHERS = parseLaunchers({});
@@ -95,6 +138,29 @@ function ok(cmd: CmdFrame, data: unknown): ResultFrame {
   return r;
 }
 
+/** The name, issue and launcher checks every `create` makes first; a result frame is the refusal. */
+function createChecks(cmd: CmdFrame, issues: IssueDeps | undefined, launchers: LauncherSet): { launcher: Launcher } | ResultFrame {
+  if (cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
+  if (cmd.issue !== undefined && !isAllowedIssue(cmd.issue)) return fail(cmd, "text_not_allowed");
+  if (cmd.issue !== undefined && !issues) return fail(cmd, "action_not_allowed");
+  const launcher = resolveLauncher(launchers, cmd.launcher, cmd.issue !== undefined);
+  if (!launcher) return fail(cmd, "launcher_not_allowed");
+  return { launcher };
+}
+
+/** Live local terminals that count against the cap: Claude Code ones plus those a tagged launcher started. */
+async function liveSessions(hc: Hc, all: HcTerminalRecord[], launchers: LauncherSet, tags?: Map<string, string>): Promise<number> {
+  const claudes = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
+  const tagged = tags ?? (await taggedTerminals(hc, launchers));
+  return claudes.length + [...tagged.keys()].filter((a) => !claudes.some((r) => r.address === a)).length;
+}
+
+/** Run `hc run` in `dir`, with the issue prompt built from that directory's provider when an issue was given. */
+async function startSession(cmd: CmdFrame, hc: Hc, dir: string, space: string | undefined, issues: IssueDeps | undefined, launcher: Launcher) {
+  const prompt = cmd.issue === undefined ? undefined : issuePrompt(await providerOf(dir, issues!.tool), cmd.issue);
+  return hc.create(dir, cmd.text, space, prompt, launcher);
+}
+
 /** Run one command. Returns null for a frame too malformed to answer (no string `id`). */
 export async function handleCmd(
   cmd: CmdFrame,
@@ -102,6 +168,7 @@ export async function handleCmd(
   watcher?: TermWatcher,
   issues?: IssueDeps,
   launchers: LauncherSet = BUILTIN_LAUNCHERS,
+  dirs?: DirCheck,
 ): Promise<ResultFrame | null> {
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
@@ -112,6 +179,18 @@ export async function handleCmd(
     if (cmd.action === "list") {
       const terminals = (await hc.ls()).filter((r) => typeof r.address === "string" && isLocal(r.address)).map(toTerminal);
       return ok(cmd, terminals);
+    }
+
+    // A `create` naming a directory instead of a sibling: no target to check, the directory is checked instead.
+    if (cmd.action === "create" && cmd.cwd !== undefined) {
+      const checked = createChecks(cmd, issues, launchers);
+      if ("type" in checked) return checked;
+      if (cmd.target !== undefined) return fail(cmd, "cwd_not_allowed", "target and cwd together");
+      const dir = await allowedCwd(cmd.cwd, dirs);
+      if (!dir) return fail(cmd, "cwd_not_allowed");
+      const all = await hc.ls();
+      if ((await liveSessions(hc, all, launchers)) >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
+      return ok(cmd, await startSession(cmd, hc, dir, undefined, issues, checked.launcher));
     }
 
     // Every other action acts on one target.
@@ -150,21 +229,15 @@ export async function handleCmd(
       case "interrupt":
         return ok(cmd, await hc.interrupt(target));
       case "create": {
-        if (cmd.text !== undefined && !isAllowedSessionName(cmd.text)) return fail(cmd, "text_not_allowed");
-        if (cmd.issue !== undefined && !isAllowedIssue(cmd.issue)) return fail(cmd, "text_not_allowed");
-        if (cmd.issue !== undefined && !issues) return fail(cmd, "action_not_allowed");
-        const launcher = resolveLauncher(launchers, cmd.launcher, cmd.issue !== undefined);
-        if (!launcher) return fail(cmd, "launcher_not_allowed");
-        const claudes = all.filter((r) => typeof r.address === "string" && isLocal(r.address) && r.agent === "claude-code" && r.state === "live");
-        const live = claudes.length + [...(await tagged()).keys()].filter((a) => !claudes.some((r) => r.address === a)).length;
-        if (live >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
+        const checked = createChecks(cmd, issues, launchers);
+        if ("type" in checked) return checked;
+        if ((await liveSessions(hc, all, launchers, await tagged())) >= LIMITS.maxClaudeSessions) return fail(cmd, "session_limit");
         const sibling = await hc.get(target);
         const dir = siblingDir(sibling);
         if (!dir) return fail(cmd, "hc_failed", "no working directory for target");
         const labels = sibling.labels as Record<string, unknown> | undefined;
         const space = typeof labels?.["herdr.space"] === "string" && labels["herdr.space"] !== "" ? (labels["herdr.space"] as string) : undefined;
-        const prompt = cmd.issue === undefined ? undefined : issuePrompt(await providerOf(dir, issues!.tool), cmd.issue);
-        return ok(cmd, await hc.create(dir, cmd.text, space, prompt, launcher));
+        return ok(cmd, await startSession(cmd, hc, dir, space, issues, checked.launcher));
       }
       case "close":
         await hc.close(target);

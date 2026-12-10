@@ -42,6 +42,8 @@ export function toTerminal(r: HcTerminalRecord): Terminal {
     t.recap = recap;
     t.recapAt = r.recapAt;
   }
+  const dir = str(r.dir);
+  if (dir) t.dir = dir;
   applyStatus(t, r.status);
   return t;
 }
