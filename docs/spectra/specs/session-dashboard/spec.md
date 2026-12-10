@@ -681,7 +681,22 @@ tests:
 ---
 ### Requirement: Screen font size control
 
-The session panel SHALL offer three buttons for the screen's font size: `A−`, `A+` and `自動`. In automatic mode, the default, the font size SHALL be the size that fits the terminal's `cols` into the panel width, kept between 6 and 12 px. `A−` and `A+` SHALL switch to a fixed size one pixel smaller or larger than the shown size rounded to a whole pixel, kept between 6 and 24 px; at a fixed size the screen SHALL scroll sideways when it is wider than the panel. `自動` SHALL return to automatic mode. The page SHALL store the choice in `localStorage` under the key `csr.screenFont` as `"auto"` or a whole number from 6 to 24, SHALL restore it when the page loads, and SHALL fall back to automatic mode for a missing or invalid stored value. Failure to read or write `localStorage` SHALL NOT break the page.
+The session panel SHALL offer three buttons for the screen's font size: `A−`, `A+` and `自動`. In automatic mode, the default, the font size SHALL be the size that fits the terminal's `cols` into the panel width, kept between 6 and 20 px. `A−` and `A+` SHALL switch to a fixed size one pixel smaller or larger than the shown size rounded to a whole pixel, kept between 6 and 24 px; at a fixed size the screen SHALL scroll sideways when it is wider than the panel. `自動` SHALL return to automatic mode. The page SHALL store the choice in `localStorage` under the key `csr.screenFont` as `"auto"` or a whole number from 6 to 24, SHALL restore it when the page loads, and SHALL fall back to automatic mode for a missing or invalid stored value. Failure to read or write `localStorage` SHALL NOT break the page.
+
+#### Scenario: Automatic size follows the panel width
+
+- **WHEN** automatic mode shows a terminal of a given `cols` in a panel of a given content width
+- **THEN** the font size is the width divided by `cols × 0.6`, kept between 6 and 20 px
+
+##### Example: automatic sizes
+
+| Panel content width (px) | cols | Font size (px) | Notes |
+| --- | --- | --- | --- |
+| 576 | 80 | 12 | fits exactly at 12 |
+| 768 | 80 | 16 | wider than 12 px allows; grows |
+| 1200 | 80 | 20 | capped at 20 |
+| 400 | 100 | 6.67 | shrinks to fit |
+| 300 | 200 | 6 | never below 6; the screen scrolls sideways |
 
 #### Scenario: Larger from automatic
 
@@ -710,35 +725,12 @@ The session panel SHALL offer three buttons for the screen's font size: `A−`, 
 
 
 <!-- @trace
-source: term-xterm-stream
-updated: 2026-12-03
+source: raise-auto-screen-font-cap
+updated: 2026-12-11
 code:
-  - agent/src/attach.ts
-  - worker/public/style.css
-  - agent/src/watch.ts
-  - agent/src/hc.ts
-  - worker/public/index.html
-  - agent/src/allowlist.ts
-  - agent/src/main.ts
-  - agent/src/mouse.ts
-  - worker/src/dashboard/css.d.ts
-  - worker/src/dashboard/screen.ts
-  - worker/src/dashboard/main.ts
-  - agent/src/agent.ts
   - worker/src/dashboard/model.ts
-  - README.md
-  - shared/protocol.ts
-  - worker/src/hub.ts
-  - worker/package.json
+  - worker/public/style.css
 tests:
-  - agent/test/attach.test.ts
-  - agent/test/connection.test.ts
-  - agent/test/hc.test.ts
-  - agent/test/mouse.test.ts
-  - worker/test/hub.test.ts
-  - agent/test/fixtures/hc-attach-framed.bin
-  - agent/test/watch.test.ts
-  - agent/test/allowlist.test.ts
   - worker/test/screen.test.ts
 -->
 
