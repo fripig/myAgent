@@ -524,10 +524,11 @@ export function termBytes(data: string): Uint8Array {
 
 /** Monospace advance per column, in em. */
 const CHAR_EM = 0.6;
-export const SCREEN_FONT_PX = 12;
+/** Largest automatic-mode size ("Screen font size control"). */
+export const SCREEN_FONT_PX = 20;
 export const SCREEN_MIN_FONT_PX = 6;
 
-/** Font size that fits `cols` columns into `widthPx`, between the minimum and the preferred size. */
+/** Font size that fits `cols` columns into `widthPx`, between the minimum and the automatic-mode maximum. */
 export function fitFontSize(widthPx: number, cols: number): number {
   const fit = widthPx / (cols * CHAR_EM);
   return Math.max(SCREEN_MIN_FONT_PX, Math.min(SCREEN_FONT_PX, fit));

@@ -84,11 +84,13 @@ test("term data decodes from base64 to the raw bytes", () => {
   assert.deepEqual([...termBytes("")], []);
 });
 
-test("the screen font shrinks to fit the panel, down to a minimum", () => {
-  // 0.6 em per column (monospace advance), 12 px preferred, 6 px minimum.
-  assert.equal(fitFontSize(80 * 0.6 * 12, 80), 12, "fits at the preferred size");
-  assert.equal(fitFontSize(400, 100), 400 / (100 * 0.6), "shrinks to the panel width");
-  assert.equal(fitFontSize(300, 200), 6, "never below the minimum; the screen scrolls sideways instead");
+test("the screen font fits the panel width, between 6 and 20 px", () => {
+  // Spec example "automatic sizes": 0.6 em per column (monospace advance).
+  assert.equal(fitFontSize(576, 80), 12, "fits exactly at 12");
+  assert.equal(fitFontSize(768, 80), 16, "wider than 12 px allows; grows");
+  assert.equal(fitFontSize(1200, 80), 20, "capped at 20");
+  assert.ok(Math.abs(fitFontSize(400, 100) - 20 / 3) < 1e-9, "shrinks to fit (6.67)");
+  assert.equal(fitFontSize(300, 200), 6, "never below 6; the screen scrolls sideways instead");
 });
 
 // ---------- stream-driven panel ----------

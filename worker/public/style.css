@@ -54,7 +54,7 @@ button, textarea { font: inherit; color: inherit; }
 .conn[data-state="open"]::before { background: var(--ok); }
 .conn[data-state="closed"]::before { background: var(--danger); }
 
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1200px; margin: 0 auto; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 auto; }
 @media (min-width: 900px) {
   .layout { grid-template-columns: minmax(320px, 380px) minmax(0, 1fr); gap: 16px; padding: 16px; }
   .panel { position: sticky; top: 64px; max-height: calc(100vh - 80px); }
