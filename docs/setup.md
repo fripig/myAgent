@@ -210,6 +210,44 @@ tail -3 ~/Library/Logs/claude-session-remote.log          # 最後是 connected 
 - 改 hub 網址或憑證：`agent/scripts/install.sh --reconfigure`。
 - 日誌：`~/Library/Logs/claude-session-remote.log`。
 
+### 新 session 的 PATH
+
+上面的 `CSR_NODE` 只管 agent 自己。agent 開新 session 時，是用 login shell `zsh -lc` 啟動 `claude`，所以 session 拿到的 `PATH` 來自 **`~/.zprofile`**（另外還有 `~/.zshenv`）。**`~/.zshrc` 不會被讀到**，因為它只在互動式終端機才載入。
+
+session 裡要用到的程式都必須在 `~/.zprofile` 的 `PATH` 上：
+
+- `claude`。
+- `node`：Claude Code 的 hook 和 plugin 常用 `node` 執行，例如 codex plugin。找不到時，session 畫面會出現 `SessionStart:startup hook failed`，訊息是 `/bin/sh: node: command not found`（exit 127）。
+- `npx`、`php` 等等，看你的 hook、plugin 和 MCP server 需要什麼。
+
+nvm、`mise activate` 這類版本管理工具，安裝時通常把自己加在 `~/.zshrc`，所以在新 session 裡會找不到。依你用的工具，在 `~/.zprofile` 加上：
+
+- **nvm**（沒有 shims，依 nvm 的 default alias 把該版本加進 `PATH`，不載入 nvm 本身）：
+
+  ```zsh
+  if (( ! $+commands[node] )) && [[ -r $HOME/.nvm/alias/default ]]; then
+    () {
+      local want=${$(<$HOME/.nvm/alias/default)#v}
+      local dirs=($HOME/.nvm/versions/node/v${want}(|.*)(N/nOn))
+      (( $#dirs )) && path=($dirs[1]/bin $path)
+    }
+  fi
+  ```
+
+- **mise**（用 shims，node、php 等 mise 管的工具一次解決；`~/.zshrc` 裡原本的 `mise activate zsh` 保留不動）：
+
+  ```zsh
+  eval "$(mise activate zsh --shims)"
+  ```
+
+改完後檢查。用 `env -i` 清空環境，模擬 agent 開 session 的情況：
+
+```sh
+env -i HOME=$HOME /bin/zsh -lc 'command -v claude node'   # 兩行都要是路徑
+```
+
+這只影響之後新開的 session。已經開著的 session 在啟動時就固定了環境，要關掉重開才會套用。agent 本身不用重啟。
+
 ## 7. 打開網頁
 
 用瀏覽器（手機也行）開 `https://<worker>`，用第 3 步 `owner` policy 裡的 email 登入。每台已安裝 agent 的電腦都會出現在列表上。
@@ -261,7 +299,7 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
   - 寫錯時 agent 不會啟動，log 會寫出是哪個欄位錯了。
 - **網頁**：這台電腦有兩個以上選項時，「＋」表單會多一個 Agent 下拉選單，預設選 `defaultLauncher`。網頁只傳選項的 `id`，程式和參數只存在這個檔案裡。
 - **Claude 的選項**（`argv` 第一個是 `claude`，或以 `/claude` 結尾的路徑）：照原本的方式啟動，額外參數放在名稱前面。狀態、「需要輸入」、回答卡片都照常。
-  - 一律執行 login shell `PATH` 上的 `claude`。`argv` 第一個只用來認出這是 Claude 選項，寫成絕對路徑也不會改用那個路徑。`claude` 不在 `PATH` 上時，要先把它加進 zsh 設定檔的 `PATH`。
+  - 一律執行 login shell `PATH` 上的 `claude`。`argv` 第一個只用來認出這是 Claude 選項，寫成絕對路徑也不會改用那個路徑。`claude` 不在 `PATH` 上時，要先把它加進 `~/.zprofile` 的 `PATH`（見「[新 session 的 PATH](#新-session-的-path)」）。
 - **其他 CLI**（例如 `codex`、`gemini`）：
   - herdr-core 認不出它們，所以列表上的狀態一律是 `?`，不會出現在「需要輸入」，也沒有回答卡片。第一次執行時的信任資料夾、服務條款等畫面，要打開 session 看即時畫面，用按鍵回答。
   - agent 用標籤 `csr.launcher=<id>` 認出自己開的 session。你自己在 Herdr 手動開的 codex 不會出現在列表上。
