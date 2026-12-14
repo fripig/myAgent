@@ -128,6 +128,16 @@ try {
     check(await p.locator("#post-report").isVisible(), `${w}px: 貼到 issue shown for a review report`);
     await p.locator("#handoff-open").click();
     check((await p.locator("#handoff-reminder").isVisible()) && (await p.locator("#handoff-start").isEnabled()), `${w}px: 接手 shows the unposted reminder and 開始 stays enabled`);
+    // Another host asks for a directory: prefilled with the session's Claude Code dir, and wide enough to read.
+    await p.locator("#handoff-host").selectOption("studio");
+    const cwd = await p.evaluate(() => {
+      const input = document.querySelector("#handoff-cwd");
+      const form = document.querySelector("#handoff");
+      return { shown: !document.querySelector("#handoff-cwd-wrap").hidden, value: input.value, ratio: input.getBoundingClientRect().width / form.getBoundingClientRect().width };
+    });
+    check(cwd.shown && cwd.value === "/Users/demo/code/api-gateway", `${w}px: 接手 on another host shows 目錄 prefilled with the session's dir (got ${JSON.stringify(cwd)})`);
+    check(cwd.ratio > 0.6, `${w}px: 接手 目錄 field spans most of the form (got ${cwd.ratio.toFixed(2)})`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.locator("#handoff").screenshot({ path: `${OUT}handoff-${w}.png` });
     if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}report-${w}.png` });
     if (w === WIDTHS.at(-1)) {
       // Post once, at the last width only, since it changes the mock's state.
