@@ -161,13 +161,25 @@
           <button type="button" data-key="end" class="muted">End</button>
         </div>
         <form id="prompt-form" class="prompt">
-          <textarea id="prompt" rows="2" maxlength="4000" placeholder="輸入 prompt…" aria-label="Prompt"></textarea>
+          <div id="skill-panel" class="skill-panel" hidden aria-label="Skills">
+            <div class="skill-panel-head">
+              <input id="skill-filter" type="search" placeholder="篩選 skill…" autocomplete="off" aria-label="篩選 skill" />
+              <button id="skill-refresh" type="button" class="ghost">重新整理</button>
+              <button id="skill-close" type="button" class="ghost" aria-label="關閉 Skills">✕</button>
+            </div>
+            <div id="skill-list" class="skill-list"></div>
+          </div>
+          <textarea id="prompt" rows="2" maxlength="4000" placeholder="輸入 prompt…（打 / 看可用的 skill）" aria-label="Prompt" aria-controls="skill-suggest" aria-autocomplete="list"></textarea>
+          <div id="skill-suggest" class="skill-suggest" role="listbox" aria-label="Skill 建議" hidden></div>
           <div class="prompt-actions">
             <span class="danger-group">
               <button id="interrupt" type="button" class="danger">中斷</button>
               <button id="close" type="button" class="danger">關閉</button>
             </span>
-            <button id="send" type="submit" class="primary">送出</button>
+            <span class="prompt-right">
+              <button id="skills-open" type="button" class="chip" aria-expanded="false">Skills</button>
+              <button id="send" type="submit" class="primary">送出</button>
+            </span>
           </div>
         </form>
       </section>

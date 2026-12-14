@@ -103,6 +103,8 @@ case "$MODE" in
       cp "$OUT/03-issues.png" "$ROOT/docs/images/issues.png"
       cp "$OUT/04-spectra.png" "$ROOT/docs/images/spectra.png"
       cp "$OUT/05-spectra-doc.png" "$ROOT/docs/images/spectra-doc.png"
+      cp "$OUT/06-skills.png" "$ROOT/docs/images/skills.png"
+      cp "$OUT/07-skills-panel.png" "$ROOT/docs/images/skills-panel.png"
       [ -f "$OUT/answer-flow.webp" ] && cp "$OUT/answer-flow.webp" "$ROOT/docs/images/answer-flow.webp"
       say "copied into docs/images/; review with git diff --stat docs/images before committing"
     else

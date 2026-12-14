@@ -11,6 +11,7 @@ import {
   type MouseEvent,
   type ResultFrame,
   type SessionReport,
+  type SkillEntry,
   type SpectraChange,
   type SpectraData,
   type SpectraGroup,
@@ -41,6 +42,7 @@ import {
   type PostState,
 } from "./report.ts";
 import { createPushControl } from "./push.ts";
+import { asSkillsData, createSkillsCache, fillPrompt, groupBySource, matchSkills, MAX_SUGGESTIONS, slashQuery, suggestKey } from "./skills.ts";
 import { sessionFromQuery, type OpenSessionMessage } from "./notify.ts";
 import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueStartParams, issuesHeader, sessionsForIssue } from "./issues.ts";
 import {
@@ -1241,6 +1243,7 @@ function select(host: string, address: string) {
   issueView = null;
   handoff = null;
   spectraView = null;
+  closeSkillUi();
   selected = { host, address };
   watchRetry = null;
   syncWatch(); // stops watching the previous session and starts watching this one
@@ -1841,6 +1844,232 @@ function closeSpectraDoc() {
   $("spectra").scrollTop = v.listScroll;
 }
 
+// ---------- skill hints ----------
+
+/** One `skills` request per session for the page's life (see "Skill suggestions in the prompt box"). */
+const skillsCache = createSkillsCache(async (host, address) => {
+  const r = await cmd(host, "skills", { target: address }, LIMITS.skillsResultTimeoutMs);
+  const data = r.ok ? asSkillsData(r.data) : undefined;
+  if (!data) throw new Error(r.ok ? "skills_failed: unexpected reply" : errorText(r));
+  return data;
+});
+/** The last failure per session; kept until the panel's 重新整理, so typing `/` never re-requests. */
+const skillsErrors = new Map<string, string>();
+const skillKey = (s: { host: string; address: string }) => `${s.host}\u0000${s.address}`;
+
+/** The shown suggestion list: its entries and highlighted index, or a status line. */
+let suggest: { items: SkillEntry[]; highlight: number } | null = null;
+/** Esc hides the list until the prompt text changes. */
+let suggestDismissed: string | null = null;
+let skillPanelOpen = false;
+
+type SkillsState = { kind: "ready"; skills: SkillEntry[] } | { kind: "loading" } | { kind: "error"; text: string };
+
+/** Sessions whose first `skills` request is in flight, so later keystrokes add no second callback. */
+const skillsWaiting = new Set<string>();
+
+/** The selected session's list as known now; starts the one request when none was made yet. */
+function skillsNow(): SkillsState {
+  if (!selected) return { kind: "error", text: "沒有選取 session" };
+  const sel = selected;
+  const k = skillKey(sel);
+  const cached = skillsCache.peek(sel.host, sel.address);
+  if (cached) return { kind: "ready", skills: cached.skills };
+  const err = skillsErrors.get(k);
+  if (err !== undefined) return { kind: "error", text: err };
+  if (!skillsWaiting.has(k)) {
+    skillsWaiting.add(k);
+    const settled = () => {
+      skillsWaiting.delete(k);
+      if (!isSelected(sel)) return;
+      // Redraw whichever skill view is open now.
+      updateSuggest();
+      renderSkillPanel();
+    };
+    skillsCache.get(sel.host, sel.address).then(settled, (e: unknown) => {
+      skillsErrors.set(k, e instanceof Error ? e.message : String(e));
+      settled();
+    });
+  }
+  return { kind: "loading" };
+}
+
+const isSelected = (s: { host: string; address: string } | null) => s !== null && selected !== null && s.host === selected.host && s.address === selected.address;
+
+function skillStatus(text: string): HTMLElement {
+  const p = document.createElement("p");
+  p.className = "skill-status";
+  p.textContent = text;
+  return p;
+}
+
+function skillStateText(st: Exclude<SkillsState, { kind: "ready" }>): string {
+  return st.kind === "loading" ? "載入中…" : `無法取得 skill 清單（${st.text}）`;
+}
+
+/** A pickable row: name, argument hint and description, all set as text. */
+function skillItem(s: SkillEntry, onPick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "skill-item";
+  const name = document.createElement("span");
+  name.className = "skill-name";
+  name.textContent = `/${s.name}`;
+  b.append(name);
+  if (s.argumentHint) {
+    const hint = document.createElement("span");
+    hint.className = "skill-hint";
+    hint.textContent = s.argumentHint;
+    b.append(hint);
+  }
+  if (s.description) {
+    const d = document.createElement("span");
+    d.className = "skill-desc";
+    d.textContent = s.description;
+    d.title = s.description;
+    b.append(d);
+  }
+  // Keep the prompt box focused (and the phone keyboard up) while tapping a suggestion.
+  b.onmousedown = (e) => e.preventDefault();
+  b.onclick = onPick;
+  return b;
+}
+
+/** Sets the prompt box to `/<name> ` with the caret at the end; never sends. */
+function pickSkill(name: string) {
+  const box = $<HTMLTextAreaElement>("prompt");
+  const text = fillPrompt(name);
+  box.value = text;
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+  hideSuggest();
+}
+
+function hideSuggest() {
+  suggest = null;
+  const el = $("skill-suggest");
+  el.hidden = true;
+  el.replaceChildren();
+}
+
+/** Shows or hides the suggestion list to match the prompt text and caret. */
+function updateSuggest() {
+  const box = $<HTMLTextAreaElement>("prompt");
+  const query = slashQuery(box.value, box.selectionStart ?? -1);
+  // The Skills panel sits in the same place: only one of the two is shown.
+  if (query === null || !selected || skillPanelOpen || suggestDismissed === box.value) {
+    hideSuggest();
+    return;
+  }
+  const st = skillsNow();
+  const el = $("skill-suggest");
+  el.hidden = false;
+  if (st.kind !== "ready") {
+    suggest = null;
+    el.replaceChildren(skillStatus(skillStateText(st)));
+    return;
+  }
+  const items = matchSkills(st.skills, query, MAX_SUGGESTIONS);
+  const before = suggest?.items[suggest.highlight]?.name;
+  const keep = items.findIndex((s) => s.name === before);
+  suggest = { items, highlight: items.length === 0 ? -1 : Math.max(keep, 0) };
+  renderSuggest();
+}
+
+function renderSuggest() {
+  const el = $("skill-suggest");
+  if (!suggest) return;
+  if (suggest.items.length === 0) {
+    el.replaceChildren(skillStatus("沒有可用的 skill"));
+    return;
+  }
+  el.replaceChildren(
+    ...suggest.items.map((s, i) => {
+      const b = skillItem(s, () => pickSkill(s.name));
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(i === suggest!.highlight));
+      return b;
+    }),
+  );
+  el.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+function onPromptKeydown(e: KeyboardEvent) {
+  if (e.isComposing || $("skill-suggest").hidden) return; // an IME is composing: its Enter is not ours
+  const action = suggestKey({ count: suggest?.items.length ?? 0, highlight: suggest?.highlight ?? -1 }, e.key);
+  if (action.kind === "pass") return;
+  e.preventDefault();
+  if (action.kind === "close") {
+    suggestDismissed = $<HTMLTextAreaElement>("prompt").value;
+    hideSuggest();
+  } else if (action.kind === "move") {
+    suggest!.highlight = action.index;
+    renderSuggest();
+  } else {
+    pickSkill(suggest!.items[action.index]!.name);
+  }
+}
+
+function setSkillPanel(open: boolean) {
+  skillPanelOpen = open;
+  $("skill-panel").hidden = !open;
+  $("skills-open").setAttribute("aria-expanded", String(open));
+  if (open) {
+    hideSuggest();
+    $<HTMLInputElement>("skill-filter").value = "";
+    renderSkillPanel();
+  }
+}
+
+function renderSkillPanel() {
+  if (!skillPanelOpen) return;
+  const list = $("skill-list");
+  const st = skillsNow();
+  if (st.kind !== "ready") {
+    list.replaceChildren(skillStatus(skillStateText(st)));
+    return;
+  }
+  const groups = groupBySource(st.skills, $<HTMLInputElement>("skill-filter").value);
+  if (groups.length === 0) {
+    list.replaceChildren(skillStatus("沒有可用的 skill"));
+    return;
+  }
+  const out: HTMLElement[] = [];
+  for (const g of groups) {
+    const h = document.createElement("div");
+    h.className = "skill-group";
+    h.textContent = g.label;
+    out.push(h, ...g.entries.map((s) => skillItem(s, () => {
+      setSkillPanel(false);
+      pickSkill(s.name);
+    })));
+  }
+  list.replaceChildren(...out);
+}
+
+function refreshSkills() {
+  if (!selected) return;
+  const sel = selected;
+  skillsErrors.delete(skillKey(sel));
+  skillsCache.refresh(sel.host, sel.address).then(
+    () => {
+      if (isSelected(sel)) renderSkillPanel();
+    },
+    (e: unknown) => {
+      skillsErrors.set(skillKey(sel), e instanceof Error ? e.message : String(e));
+      if (isSelected(sel)) renderSkillPanel();
+    },
+  );
+  $("skill-list").replaceChildren(skillStatus("載入中…"));
+}
+
+/** Leaving a session closes its skill list and panel. */
+function closeSkillUi() {
+  suggestDismissed = null;
+  hideSuggest();
+  setSkillPanel(false);
+}
+
 /** Puts `/spectra-<command> <name>` in the session's prompt box without sending it. */
 function prepareCommand(text: string) {
   spectraView = null;
@@ -2169,8 +2398,31 @@ function wire() {
     const box = $<HTMLTextAreaElement>("prompt");
     const text = box.value.trim();
     if (!text) return;
-    if (await act("send", { text })) box.value = "";
+    if (await act("send", { text })) {
+      box.value = "";
+      hideSuggest();
+    }
   };
+  const promptBox = $<HTMLTextAreaElement>("prompt");
+  promptBox.addEventListener("keydown", onPromptKeydown);
+  promptBox.addEventListener("input", () => {
+    if (suggestDismissed !== promptBox.value) suggestDismissed = null;
+    updateSuggest();
+  });
+  promptBox.addEventListener("click", updateSuggest);
+  promptBox.addEventListener("blur", () => setTimeout(() => {
+    if (document.activeElement !== promptBox) hideSuggest();
+  }, 150));
+  $("skills-open").onclick = () => setSkillPanel(!skillPanelOpen);
+  $("skill-close").onclick = () => setSkillPanel(false);
+  $("skill-refresh").onclick = refreshSkills;
+  const skillFilter = $<HTMLInputElement>("skill-filter");
+  skillFilter.addEventListener("input", renderSkillPanel);
+  // The filter sits inside the prompt form: Enter there must not send the prompt.
+  skillFilter.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault();
+    if (e.key === "Escape") setSkillPanel(false);
+  });
   // Interrupt needs two taps within 3 s.
   const interrupt = $<HTMLButtonElement>("interrupt");
   let armTimer: ReturnType<typeof setTimeout> | undefined;

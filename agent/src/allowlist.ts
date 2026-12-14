@@ -3,6 +3,7 @@
 
 import { realpathSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { ACTIONS, ALLOWED_KEYS, LIMITS, type CmdFrame, type ErrorCode, type MouseEvent, type ResultFrame } from "../../shared/protocol.ts";
 import { HcFailure, type Hc, type HcTerminalRecord } from "./hc.ts";
 import { isLocal, toTerminal } from "./terminals.ts";
@@ -11,6 +12,7 @@ import { listSpectra, readSpectraDoc, SpectraFailure } from "./spectra.ts";
 import { IssuesFailure, isAllowedIssue, issuePrompt, listIssues, providerOf, type FileReader, type Tool } from "./issues.ts";
 import { parseLaunchers, taggedIds, type Launcher, type LauncherSet } from "./launchers.ts";
 import { postReport, type ReportDeps } from "./post.ts";
+import { listSkills } from "./skills.ts";
 
 /** What `issues`, `spectra` and `spectra-doc` need: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
 export interface IssueDeps {
@@ -264,6 +266,12 @@ export async function handleCmd(
         if (!dir) return fail(cmd, "spectra_failed", "no working directory for target");
         if (cmd.action === "spectra") return ok(cmd, await listSpectra(dir, issues!.tool));
         return ok(cmd, await readSpectraDoc(dir, cmd.text, issues!.tool));
+      }
+      case "skills": {
+        // Needs no tool runner: only files under the session directory and the agent user's home are read.
+        const dir = siblingDir(await hc.get(target));
+        if (!dir) return fail(cmd, "skills_failed", "no working directory for target");
+        return ok(cmd, await listSkills(dir, dirs?.home ?? homedir()));
       }
     }
   } catch (err) {

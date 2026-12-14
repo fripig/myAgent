@@ -237,6 +237,20 @@ const change = (name, done, total, proposer, created, ageDays, docs) => ({
   docs,
 });
 const fullDocs = (caps) => ["proposal.md", "design.md", "tasks.md", ...caps.map((c) => `specs/${c}/spec.md`)];
+// The `skills` reply: all three sources, a plugin entry with an argument hint (fictional names).
+const skillsData = {
+  dir: `${HOME}/acme-web`,
+  truncated: false,
+  skills: [
+    { name: "deploy-preview", description: "Build and deploy a preview of the current branch.", argumentHint: null, source: "project", kind: "skill" },
+    { name: "release-notes", description: "Draft release notes from merged pull requests.", argumentHint: "[tag]", source: "project", kind: "command" },
+    { name: "csr-report", description: "End-of-task work report for claude-session-remote.", argumentHint: null, source: "personal", kind: "skill" },
+    { name: "spectra-apply", description: "Implement or resume tasks for an identified Spectra change.", argumentHint: null, source: "personal", kind: "skill" },
+    { name: "spectra-archive", description: "Archive an identified, completed Spectra change.", argumentHint: null, source: "personal", kind: "skill" },
+    { name: "notes:summarize", description: "Summarize a page into the notes vault.", argumentHint: "<url>", source: "plugin", kind: "skill" },
+  ],
+};
+
 const spectraData = {
   root: `${HOME}/acme-web`,
   specDir: "openspec",
@@ -382,6 +396,11 @@ function startHost(host) {
         return ok(cmd, issuesData);
       case "spectra":
         return ok(cmd, spectraData);
+      case "skills":
+        console.log(`${host} skills ${target}`);
+        // buildbox plays an agent older than the `skills` action.
+        if (host === "buildbox") return send({ type: "result", id: cmd.id, origin, ok: false, error: "action_not_allowed" });
+        return ok(cmd, skillsData);
       case "spectra-doc": {
         const text = docs[cmd.text] ?? `# ${cmd.text.split("/").at(-1)}\n\n（示範內容）\n`;
         return ok(cmd, { ref: cmd.text, text, modifiedAt: NOW });

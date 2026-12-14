@@ -55,6 +55,22 @@ async function tap(p, loc, hold = 350) {
   await p.locator("#s-doc h2").first().waitFor();
   await p.waitForTimeout(600);
   await p.screenshot({ path: OUT + "05-spectra-doc.png" });
+
+  // Skill hints: `/` suggestions above the prompt box, then the Skills panel.
+  await p.goto(PAGE);
+  await p.locator("#needs-list .row", { hasText: "acme-web / 1" }).click();
+  await p.locator("#answer-options button").first().waitFor();
+  const box = p.locator("#prompt");
+  await box.scrollIntoViewIfNeeded();
+  await box.pressSequentially("/spe");
+  await p.locator("#skill-suggest .skill-item").first().waitFor();
+  await p.waitForTimeout(400);
+  await p.screenshot({ path: OUT + "06-skills.png" });
+  await box.fill("");
+  await p.locator("#skills-open").click();
+  await p.locator("#skill-list .skill-item").first().waitFor();
+  await p.waitForTimeout(400);
+  await p.screenshot({ path: OUT + "07-skills-panel.png" });
   await ctx.close();
 }
 

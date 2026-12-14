@@ -120,6 +120,17 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
   - 已封存的 change 沒有指令按鈕。
 - 按「重新整理」才會重新讀取，不會自動更新。
 
+### Skill 提示
+
+<img src="docs/images/skills.png" width="300" alt="在 prompt 框輸入 /spe，上方列出符合的 skill"> <img src="docs/images/skills-panel.png" width="300" alt="Skills 面板依專案、個人、Plugin 分組列出 skill">
+
+session 的 prompt 框可以直接看到這個 session 能用的 skill 和 slash command。
+
+- **輸入 `/`**：prompt 框上方列出符合的 skill（名稱開頭相符的排前面，最多 8 筆）。↑ ↓ 選擇，Enter 或 Tab 填入 `/<名稱> `；Esc 關掉。清單開著時 Enter 只填入，**不會送出**。
+- **「Skills」按鈕**：依「專案／個人／Plugin」分組列出全部，可以依名稱或描述篩選。點一筆會取代 prompt 框內容並把游標移回去，**不會送出**。
+- 每個 session 只向 agent 要一次清單，之後重用；在 Skills 面板按「重新整理」才重新讀取。
+- 舊版 agent 不認得 `skills`，畫面會顯示「無法取得 skill 清單」，送出 prompt 不受影響。
+
 ### 通知（選用）
 
 session 進入「需要輸入」並維持 30 秒時，推播通知到手機或電腦；30 秒內回答掉的不會推。點通知會打開那個 session。
@@ -147,7 +158,7 @@ session 進入「需要輸入」並維持 30 秒時，推播通知到手機或�
 
 **電腦不開放任何對外連入的 port**，agent 只往外連 Worker。**沒有一般 shell。**
 
-- **接受的動作**：`list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`、`spectra`、`spectra-doc`。
+- **接受的動作**：`list`、`read`、`send`、`key`、`interrupt`、`watch`、`unwatch`、`mouse`、`create`、`close`、`issues`、`spectra`、`spectra-doc`、`post-report`、`skills`。
 - **執行的 `hc` 指令**：`ls`、`events`、`get`、`read`、`send`、`keys`、`interrupt`、`run`、`kill`、`rm`、`connect`。
   - `connect` 只用來呼叫 `hello` 和 `terminal.attach`，替畫面串流開一條連線。
 - **操作對象**：只限 `claude-code` 而且還活著的終端機。
@@ -200,6 +211,17 @@ session 進入「需要輸入」並維持 30 秒時，推播通知到手機或�
   - 解開 symlink 後的實際路徑必須還在該組資料夾內。
   - 單檔最多 256 KiB。
 - 網頁上的指令按鈕只把文字填進 prompt 框，送出走原本的 `send`。
+
+**Skill 清單（`skills`）**
+
+- 只對活著的 Claude Code session（或有 `csr.launcher` 標籤的 session）的資料夾執行，唯讀；不跑任何外部程式，也不需要 `issues` 的設定。
+- 讀這些位置（同名時保留前面的）：
+  1. `<session 資料夾>/.claude/skills/*/SKILL.md`、`<session 資料夾>/.claude/commands/**.md`（最多一層子資料夾）
+  2. `~/.claude/skills/*/SKILL.md`、`~/.claude/commands/**.md`
+  3. 已啟用 plugin 的 `skills/` 和 `commands/`，名稱加上 `<plugin>:` 前綴。是否啟用看 `~/.claude/plugins/installed_plugins.json`，以及 `~/.claude/settings.json`、`<session 資料夾>/.claude/settings.json`、`settings.local.json` 的 `enabledPlugins`（後面的蓋過前面）。
+- 每個檔案只讀開頭 16 KiB 的 front matter，只回傳 `name`、`description`、`argument-hint` 三個值（各最多 300 字）；檔案內文不會離開電腦。會跟著 symlink（個人 skill 常是 symlink）。
+- 設了 `user-invocable: false` 的、名稱以 `.` 開頭的資料夾不列。最多 500 筆。
+- 不含 Claude Code 內建指令（`/clear`、`/compact` 等）與 MCP prompt。
 
 **關閉 session（`close`）**
 

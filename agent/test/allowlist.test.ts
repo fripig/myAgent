@@ -918,3 +918,46 @@ test("Target restricted to live local Claude Code terminals: Post-report for a s
   assert.deepEqual(calls, ["ls"]);
   assert.deepEqual(started, []);
 });
+
+// ---------- skills ----------
+
+/** A home with one personal skill and a directory check reporting it, for the `dirs` argument. */
+function skillsHome() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "skills-allow-")));
+  mkdirSync(join(home, ".claude/skills/csr-report"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/csr-report/SKILL.md"), "---\ndescription: End-of-task report\n---\n");
+  return { home, dirs: { home, realDir: async () => undefined } };
+}
+
+test("Skills action allowed: skills lists the session's skills without the issues tool", async () => {
+  const { home, dirs } = skillsHome();
+  const { hc, calls } = withSibling({ cwd: join(home, "repo") });
+  const r = await handleCmd(cmd({ action: "skills", target: "t4x" }), hc, undefined, undefined, undefined, dirs);
+  assert.deepEqual(r, {
+    type: "result",
+    id: "x",
+    ok: true,
+    origin: "o1",
+    data: {
+      dir: join(home, "repo"),
+      truncated: false,
+      skills: [{ name: "csr-report", description: "End-of-task report", argumentHint: null, source: "personal", kind: "skill" }],
+    },
+  });
+  assert.deepEqual(calls, ["ls", "get t4x"]);
+});
+
+test("skills reports skills_failed when the target has no directory", async () => {
+  const { dirs } = skillsHome();
+  const { hc } = fakeHc({ get: getWith({}) });
+  const r = await handleCmd(cmd({ action: "skills", target: "t4x" }), hc, undefined, undefined, undefined, dirs);
+  assert.deepEqual(r, { type: "result", id: "x", ok: false, error: "skills_failed", detail: "no working directory for target", origin: "o1" });
+});
+
+test("Skills for a shell refused: skills", async () => {
+  const { dirs } = skillsHome();
+  const { hc, calls } = fakeHc();
+  const r = await handleCmd(cmd({ action: "skills", target: "t2" }), hc, undefined, undefined, undefined, dirs);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+});

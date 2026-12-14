@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues", "spectra", "spectra-doc", "post-report"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues", "spectra", "spectra-doc", "post-report", "skills"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -96,6 +96,14 @@ export const LIMITS = {
   maxPostedReports: 500,
   /** Most answered report ids one browser remembers. */
   maxAnsweredReports: 200,
+  /** Most entries returned by `skills`. */
+  maxSkills: 500,
+  /** Longest skill description or argument hint returned by `skills`. */
+  skillDescriptionMaxChars: 300,
+  /** Bytes read from the head of each SKILL.md or command file for its front matter. */
+  skillHeadBytes: 16_384,
+  /** How long the dashboard waits for a `skills` result (measured: 28 ms cold for 64 entries on the MacBook, 2026-12-15; the rest is margin for hc get and the relay). */
+  skillsResultTimeoutMs: 15_000,
 } as const;
 
 export type ErrorCode =
@@ -110,6 +118,7 @@ export type ErrorCode =
   | "mouse_not_allowed"
   | "issues_failed"
   | "spectra_failed"
+  | "skills_failed"
   | "launcher_not_allowed"
   | "cwd_not_allowed"
   | "report_changed"
@@ -285,6 +294,25 @@ export interface SpectraChange {
 }
 
 export type SpectraWarning = "notString" | "empty" | "outside";
+
+/** Where a skill or slash command listed by `skills` was found. */
+export type SkillSource = "project" | "personal" | "plugin";
+
+/** One skill or slash command a session's Claude Code can invoke, as listed by `skills`. */
+export interface SkillEntry {
+  name: string;
+  description: string | null;
+  argumentHint: string | null;
+  source: SkillSource;
+  kind: "skill" | "command";
+}
+
+/** `data` of a successful `skills` result. */
+export interface SkillsData {
+  dir: string;
+  skills: SkillEntry[];
+  truncated: boolean;
+}
 
 /** `data` of a successful `spectra` result. */
 export interface SpectraData {

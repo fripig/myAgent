@@ -22,6 +22,17 @@ try {
     const mobile = w < 900;
     const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, colorScheme: "dark", locale: "zh-TW" });
     const p = await ctx.newPage();
+    // Every `cmd` action the page sends, to check what a UI step did or did not send.
+    const sentCmds = [];
+    p.on("websocket", (ws) =>
+      ws.on("framesent", (f) => {
+        try {
+          const m = JSON.parse(String(f.payload));
+          if (m.type === "cmd") sentCmds.push(m.action);
+        } catch {}
+      }),
+    );
+    const sentCount = (action) => sentCmds.filter((a) => a === action).length;
     // A dialog means page text ran as script (a recap carries markup on purpose).
     p.on("dialog", (d) => {
       check(false, `${w}px: unexpected dialog "${d.message()}"`);
@@ -54,6 +65,87 @@ try {
     check(!m.cut && m.title >= MIN_TITLE_PX, `${w}px: panel name fully visible and at least ${MIN_TITLE_PX}px wide (got ${m.title}px, cut=${m.cut})`);
     check(m.metaH <= 24, `${w}px: host · address · status on one line (got ${m.metaH}px high)`);
     await p.locator("#panel .panel-head").screenshot({ path: `${OUT}head-${w}.png` });
+
+    // Skill hints: `/` suggestions fill the prompt box without sending and are fetched once per session.
+    const box = p.locator("#prompt");
+    const sends = sentCount("send");
+    await box.fill("");
+    await box.pressSequentially("/spe");
+    await p.locator("#skill-suggest .skill-item").first().waitFor({ timeout: 10_000 }).catch(() => {});
+    const sug = await p.locator("#skill-suggest .skill-name").allInnerTexts();
+    check(sug.join(",") === "/spectra-apply,/spectra-archive", `${w}px: typing /spe suggests spectra-apply and spectra-archive (got ${JSON.stringify(sug)})`);
+    const fits = await p.locator("#skill-suggest").evaluate((el) => el.getBoundingClientRect().right <= window.innerWidth + 0.5 && el.scrollWidth <= el.clientWidth + 1);
+    check(fits, `${w}px: the suggestion list fits the page width`);
+    const sugBox = await p.locator("#skill-suggest").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), prompt: Math.round(document.querySelector("#prompt").getBoundingClientRect().top) };
+    });
+    check(sugBox.top >= 0 && sugBox.bottom <= sugBox.prompt, `${w}px: the suggestion list sits on screen right above the prompt box (got ${JSON.stringify(sugBox)})`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}skills-suggest-${w}.png` });
+    await box.press("Enter");
+    check((await box.inputValue()) === "/spectra-apply ", `${w}px: Enter fills /spectra-apply (got ${JSON.stringify(await box.inputValue())})`);
+    check(await p.locator("#skill-suggest").isHidden(), `${w}px: filling hides the suggestion list`);
+    await box.fill("");
+    await box.pressSequentially("/dep");
+    await p.locator("#skill-suggest .skill-item").first().waitFor({ timeout: 10_000 }).catch(() => {});
+    check(sentCount("skills") === 1, `${w}px: the skill list is requested once for the session (got ${sentCount("skills")})`);
+    await box.press("Escape");
+    check(await p.locator("#skill-suggest").isHidden(), `${w}px: Esc hides the suggestion list`);
+
+    // Skills panel: grouped by source, filter, pick replaces the prompt and focuses it, refresh requests again.
+    await box.fill("hello");
+    const promptTopBefore = await box.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+    await p.locator("#skills-open").click();
+    await p.locator("#skill-list .skill-item").first().waitFor({ timeout: 10_000 }).catch(() => {});
+    const groupsShown = await p.locator("#skill-list .skill-group").allInnerTexts();
+    check(groupsShown.join(",") === "專案,個人,Plugin", `${w}px: the Skills panel groups 專案 / 個人 / Plugin (got ${JSON.stringify(groupsShown)})`);
+    const promptTop = promptTopBefore;
+    const placed = await p.evaluate(() => {
+      const r = document.querySelector("#skill-panel").getBoundingClientRect();
+      const box = document.querySelector("#prompt").getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), promptView: Math.round(box.top), prompt: Math.round(box.top + window.scrollY) };
+    });
+    check(placed.prompt === promptTop && placed.top >= 0 && placed.bottom <= placed.promptView, `${w}px: the Skills panel opens above the prompt box without moving it (got ${JSON.stringify(placed)}, prompt was at ${promptTop})`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}skills-panel-${w}.png` });
+    // With the panel open, typing `/` in the prompt box shows no suggestion list on top of it.
+    await box.fill("/sp");
+    await p.waitForTimeout(150);
+    check(await p.locator("#skill-suggest").isHidden(), `${w}px: no suggestion list over the open Skills panel`);
+    await box.fill("hello");
+    await p.locator("#skill-filter").fill("vault");
+    const filtered = await p.locator("#skill-list .skill-name").allInnerTexts();
+    check(filtered.join(",") === "/notes:summarize", `${w}px: the filter matches descriptions (got ${JSON.stringify(filtered)})`);
+    await p.locator("#skill-list .skill-item").first().click();
+    const picked = await p.evaluate(() => ({ value: document.querySelector("#prompt").value, focused: document.activeElement?.id, open: !document.querySelector("#skill-panel").hidden }));
+    check(picked.value === "/notes:summarize " && picked.focused === "prompt" && !picked.open, `${w}px: picking replaces the prompt, closes the panel and focuses the box (got ${JSON.stringify(picked)})`);
+    check(sentCount("send") === sends, `${w}px: skill hints sent no prompt`);
+    await p.locator("#skills-open").click();
+    await p.locator("#skill-refresh").click();
+    await p.locator("#skill-list .skill-item").first().waitFor({ timeout: 10_000 }).catch(() => {});
+    check(sentCount("skills") === 2, `${w}px: 重新整理 requests the list again (got ${sentCount("skills")})`);
+    await p.locator("#skill-close").click();
+    await box.fill("");
+
+    // An agent without `skills` (buildbox): the list says so, and the prompt box still sends.
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    await p.locator("#groups .row", { hasText: "infra / 1" }).first().click();
+    await box.fill("");
+    await box.pressSequentially("/");
+    await p.locator("#skill-suggest .skill-status", { hasText: "無法取得" }).waitFor({ timeout: 10_000 }).catch(() => {});
+    const failText = await p.locator("#skill-suggest .skill-status").innerText().catch(() => "");
+    check(failText.startsWith("無法取得 skill 清單") && failText.includes("action_not_allowed"), `${w}px: an older agent shows 無法取得 skill 清單 (got ${JSON.stringify(failText)})`);
+    await box.press("Enter");
+    check((await box.inputValue()) === "/\n", `${w}px: with no suggestion, Enter is left to the prompt box (got ${JSON.stringify(await box.inputValue())})`);
+    await box.fill("/status");
+    const sendsOld = sentCount("send");
+    await p.locator("#send").click();
+    await p.waitForFunction(() => document.querySelector("#prompt").value === "", null, { timeout: 10_000 }).catch(() => {});
+    check(sentCount("send") === sendsOld + 1, `${w}px: an older agent still gets the prompt sent`);
+    // Back to acme-web / 1 for the checks below.
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row", { hasText: "acme-web / 1" }).click();
+    await p.locator("#answer-options button").first().waitFor({ timeout: 10_000 });
 
     // 複製: the live screen without a selection, the selected text in the reading view.
     if (!mobile) {

@@ -225,9 +225,31 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
   display: inline-flex; align-items: center; justify-content: center;
 }
 .keys .muted { color: var(--muted); font-weight: 500; }
-.prompt { padding: 0 12px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.prompt { position: relative; padding: 0 12px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .prompt textarea { width: 100%; resize: vertical; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
 .prompt-actions { display: flex; justify-content: space-between; margin-top: 8px; }
+.prompt-right { display: flex; align-items: center; gap: 8px; }
+.prompt-right .chip { height: 40px; padding: 0 14px; border-radius: 8px; }
+.prompt-right .chip[aria-expanded="true"] { background: var(--accent-soft); }
+
+/* Skill hints: the `/` suggestion list and the skill panel */
+/* Both float above the prompt box so opening them never moves it. */
+.skill-suggest, .skill-panel {
+  position: absolute; left: 12px; right: 12px; bottom: calc(100% + 4px); z-index: 20;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+.skill-suggest { max-height: min(45vh, 360px); overflow: auto; }
+.skill-panel-head { display: flex; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); }
+.skill-panel-head input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.skill-panel-head .ghost { font-size: 13px; white-space: nowrap; }
+.skill-list { max-height: min(50vh, 420px); overflow: auto; }
+.skill-group { padding: 6px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.skill-item { display: block; width: 100%; text-align: left; padding: 6px 10px; border: 0; background: none; color: var(--text); cursor: pointer; font: inherit; }
+.skill-item:hover, .skill-item[aria-selected="true"] { background: var(--accent-soft); }
+.skill-name { font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.skill-hint { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-left: 6px; }
+.skill-desc { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-status { margin: 0; padding: 8px 10px; font-size: 13px; color: var(--muted); }
 .primary, .danger { height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; font-weight: 600; }
 .primary { background: var(--accent); color: #fff; }
 .danger { background: none; border-color: var(--danger); color: var(--danger); }
