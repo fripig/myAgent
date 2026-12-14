@@ -49,7 +49,8 @@ export function createScreen(container: HTMLElement, initialFont: ScreenFont = "
     disableStdin: true,
     scrollback: 1000,
     cursorBlink: false,
-    // Option-drag selects text on a Mac while the program reports the mouse (Shift elsewhere).
+    // While the program reports the mouse, xterm.js selects on a Mac only with Option held; the
+    // page turns a Shift press into an Option press (see forcesSelection).
     macOptionClickForcesSelection: true,
     fontFamily: cssVar("--mono") || "monospace",
     fontSize: 12,

@@ -682,7 +682,7 @@ tests:
 ---
 ### Requirement: Copy from the screen
 
-The session panel SHALL offer a `複製` button that writes text to the clipboard: while the reading view is off, the emulator's selection; while it is on, the page's selection inside the reading view; and, when that selection is empty or only whitespace, the emulator's live screen rows (not its scrollback) with trailing spaces of every row and empty rows at the end removed, joined with newlines. On success the panel SHALL show `已複製` in its feedback line, cleared after 3 seconds; when the clipboard cannot be written it SHALL show `無法複製`, and when there is no text it SHALL show `畫面沒有內容可複製`. While the program reports the mouse and the reading view is off, a press with Shift held (Option on macOS) SHALL NOT send a `mouse` command and SHALL start a text selection in the emulator instead.
+The session panel SHALL offer a `複製` button that writes text to the clipboard: while the reading view is off, the emulator's selection; while it is on, the page's selection inside the reading view; and, when that selection is empty or only whitespace, the emulator's live screen rows (not its scrollback) with trailing spaces of every row and empty rows at the end removed, joined with newlines. On success the panel SHALL show `已複製` in its feedback line, cleared after 3 seconds; when the clipboard cannot be written it SHALL show `無法複製`, and when there is no text it SHALL show `畫面沒有內容可複製`. While the program reports the mouse and the reading view is off, a press with Shift held (on macOS also Option) SHALL NOT send a `mouse` command and SHALL start a text selection in the emulator instead.
 
 #### Scenario: No selection copies the screen
 
@@ -696,7 +696,7 @@ The session panel SHALL offer a `複製` button that writes text to the clipboar
 
 #### Scenario: Shift-drag selects while the program reports the mouse
 
-- **WHEN** the program has enabled mouse reporting and the owner presses on the screen with Shift held (Option on macOS) and drags
+- **WHEN** the program has enabled mouse reporting and the owner presses on the screen with Shift held (on macOS also Option) and drags
 - **THEN** no `mouse` command is sent and the dragged text is selected
 
 
@@ -712,6 +712,7 @@ code:
 tests:
   - worker/test/copy.test.ts
   - demo/check.mjs
+  - demo/mock-agent.mjs
 -->
 
 ---

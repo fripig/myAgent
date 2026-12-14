@@ -973,6 +973,12 @@ function restartWatch() {
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
+/** The fields of a DOM mouse event, to dispatch a copy of it. */
+function mouseInit(e: globalThis.MouseEvent): MouseEventInit {
+  const { bubbles, cancelable, composed, view, detail, screenX, screenY, clientX, clientY, ctrlKey, shiftKey, altKey, metaKey, button, buttons, relatedTarget } = e;
+  return { bubbles, cancelable, composed, view, detail, screenX, screenY, clientX, clientY, ctrlKey, shiftKey, altKey, metaKey, button, buttons, relatedTarget };
+}
+
 /** The text selected inside the reading view, or "". */
 function readSelection(): string {
   const sel = window.getSelection();
@@ -1051,7 +1057,14 @@ function wireScreenInput() {
     "mousedown",
     (e) => {
       if (!screen || !reporting()) return; // selection and focus behave as usual
-      if (forcesSelection(e, IS_MAC)) return; // Shift (Option on a Mac): xterm.js selects text
+      const force = forcesSelection(e, IS_MAC);
+      if (force.asOption) {
+        // Shift on a Mac: hand xterm.js the same press with Option held, so it selects text.
+        swallow(e);
+        e.target?.dispatchEvent(new window.MouseEvent("mousedown", { ...mouseInit(e), altKey: true }));
+        return;
+      }
+      if (force.select) return; // xterm.js selects text
       swallow(e);
       const button = mouseButton(e.button);
       const cell = cellAt(e.clientX, e.clientY, screen.grid());

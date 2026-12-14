@@ -990,8 +990,10 @@ export function copyText(selection: string, rows: readonly string[]): string {
 
 /**
  * A press that selects text instead of reaching the program while it reports the mouse: Shift,
- * or Option on a Mac (xterm.js forces its own selection for the same keys).
+ * and on a Mac also Option. `asOption` is set when the press must reach xterm.js again with Option
+ * held, because xterm.js forces its selection on a Mac only for Option (Shift elsewhere).
  */
-export function forcesSelection(e: { shiftKey: boolean; altKey: boolean }, mac: boolean): boolean {
-  return mac ? e.altKey : e.shiftKey;
+export function forcesSelection(e: { shiftKey: boolean; altKey: boolean }, mac: boolean): { select: boolean; asOption: boolean } {
+  if (!mac) return { select: e.shiftKey, asOption: false };
+  return { select: e.shiftKey || e.altKey, asOption: e.shiftKey && !e.altKey };
 }

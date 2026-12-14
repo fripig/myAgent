@@ -78,6 +78,32 @@ try {
       check(sel === picked, `${w}px: 複製 copies the reading-view selection (got "${sel.slice(0, 60)}")`);
       await p.evaluate(() => getSelection().removeAllRanges());
       await p.locator("#read-toggle").click();
+
+      // acme-web / 2 reports the mouse: a plain drag goes to the program, a Shift-drag selects text.
+      await p.locator("#groups .row", { hasText: "acme-web / 2" }).first().click();
+      await p.waitForTimeout(1_000);
+      // A screen taller than the panel is scrolled to its bottom: bring its first row into view.
+      await p.locator("#term-screen").evaluate((el) => (el.scrollTop = 0));
+      const box = await p.locator("#term-screen .xterm-screen").boundingBox();
+      const drag = async (key) => {
+        if (key) await p.keyboard.down(key);
+        await p.mouse.move(box.x + 5, box.y + 8);
+        await p.mouse.down();
+        await p.mouse.move(box.x + 120, box.y + 8, { steps: 8 }); // within the first row
+        await p.mouse.up();
+        if (key) await p.keyboard.up(key);
+        await p.waitForTimeout(300);
+      };
+      await p.locator("#copy-screen").click();
+      await p.waitForTimeout(300);
+      const whole = await clip();
+      await drag("Shift");
+      await p.locator("#copy-screen").click();
+      await p.waitForTimeout(300);
+      const dragged = await clip();
+      check(dragged !== "" && !dragged.includes("\n") && dragged.length < whole.length, `${w}px: Shift-drag selects text while the program reports the mouse (got ${dragged.length} of ${whole.length} chars: "${dragged.slice(0, 60)}")`);
+      await p.locator("#needs-list .row", { hasText: "acme-web / 1" }).click();
+      await p.locator("#answer-options button").first().waitFor({ timeout: 10_000 });
       await ctx.clearPermissions(); // the 開啟通知 check below needs the default permission state
     }
 

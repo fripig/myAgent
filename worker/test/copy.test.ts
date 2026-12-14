@@ -12,9 +12,13 @@ test("複製 without a selection copies the live screen, empty rows at the end r
   assert.equal(copyText("", ["", " "]), "", "a blank screen copies nothing");
 });
 
-test("Shift (Option on a Mac) drag selects instead of reaching the program", () => {
-  assert.equal(forcesSelection({ shiftKey: true, altKey: false }, false), true);
-  assert.equal(forcesSelection({ shiftKey: false, altKey: true }, false), false);
-  assert.equal(forcesSelection({ shiftKey: false, altKey: true }, true), true);
-  assert.equal(forcesSelection({ shiftKey: true, altKey: false }, true), false, "xterm.js forces selection only with Option on a Mac");
+test("Shift drag selects instead of reaching the program; on a Mac Option too", () => {
+  const none = { select: false, asOption: false };
+  assert.deepEqual(forcesSelection({ shiftKey: true, altKey: false }, false), { select: true, asOption: false });
+  assert.deepEqual(forcesSelection({ shiftKey: false, altKey: true }, false), none, "Alt does not force a selection off a Mac");
+  assert.deepEqual(forcesSelection({ shiftKey: false, altKey: false }, false), none);
+  assert.deepEqual(forcesSelection({ shiftKey: true, altKey: false }, true), { select: true, asOption: true }, "Shift on a Mac reaches xterm.js as Option");
+  assert.deepEqual(forcesSelection({ shiftKey: false, altKey: true }, true), { select: true, asOption: false });
+  assert.deepEqual(forcesSelection({ shiftKey: true, altKey: true }, true), { select: true, asOption: false });
+  assert.deepEqual(forcesSelection({ shiftKey: false, altKey: false }, true), none);
 });

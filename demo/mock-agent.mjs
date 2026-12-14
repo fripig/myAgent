@@ -195,10 +195,14 @@ const hosts = {
   },
 };
 
+// Sessions whose program turns mouse reporting on (button-event tracking, SGR encoding), like a
+// full-screen Claude Code: clicks go to the program, Shift/Option-drag selects text.
+const MOUSE_REPORTING = new Set(["studio|t2"]);
+
 function screenFor(host, target) {
   const s = hosts[host].screen[target];
-  if (typeof s === "string") return paint(screens[s]());
-  return paint(screens.generic(s[1], s[2]));
+  const body = typeof s === "string" ? paint(screens[s]()) : paint(screens.generic(s[1], s[2]));
+  return MOUSE_REPORTING.has(`${host}|${target}`) ? `${E}?1002h${E}?1006h` + body : body;
 }
 
 // ---- issues and spectra ---------------------------------------------------------------------
