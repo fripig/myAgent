@@ -353,6 +353,32 @@ try {
     check(spOpened && (await p.evaluate(() => location.search)) === "?space=acme-web", `${w}px: a session link on a space page opens it and keeps ?space=acme-web`);
     await p.evaluate(() => localStorage.clear());
 
+    // Reload button: hidden in a browser tab, shown in the installed app (standalone display mode).
+    await p.goto(PAGE);
+    await p.locator("#host-line span").first().waitFor({ timeout: 10_000 });
+    check(!(await p.locator("#reload").isVisible()), `${w}px: no reload button in a browser tab`);
+    {
+      const sctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, colorScheme: "dark", locale: "zh-TW" });
+      await sctx.addInitScript(() => {
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = (q) => (q === "(display-mode: standalone)" ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false } : real(q));
+      });
+      const sp2 = await sctx.newPage();
+      await sp2.goto(PAGE);
+      await sp2.locator("#host-line span").first().waitFor({ timeout: 10_000 });
+      const btn = sp2.getByRole("button", { name: "重新載入" });
+      const visible = await btn.isVisible();
+      const box = visible ? await btn.boundingBox() : null;
+      check(visible && box && box.height <= 36, `${w}px: installed app header shows the reload button on one line (got ${JSON.stringify(box)})`);
+      if (visible) {
+        await sp2.evaluate(() => { window.__beforeReload = true; });
+        await Promise.all([sp2.waitForEvent("load"), btn.click()]);
+        check((await sp2.evaluate(() => window.__beforeReload)) === undefined, `${w}px: pressing reload reloads the page`);
+      }
+      if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await sp2.locator("header.bar").screenshot({ path: `${OUT}reload-${w}.png` });
+      await sctx.close();
+    }
+
     console.log(`${String(w).padStart(4)}px  name ${String(m.title).padStart(3)}px${m.cut ? " CUT" : ""}`);
     await ctx.close();
   }

@@ -130,6 +130,7 @@ import {
   termBytes,
   view,
   spaceFromQuery,
+  isStandalone,
   spaceModel,
   spaceUrl,
   prefsKey,
@@ -2087,6 +2088,13 @@ function wireSpectra() {
   };
 }
 
+/** The installed app has no browser toolbar, so its header gets a ↻ that reloads the page. */
+function wireReload() {
+  if (!isStandalone({ matchMedia: window.matchMedia?.bind(window), standalone: (navigator as { standalone?: unknown }).standalone })) return;
+  $("reload").hidden = false;
+  $("reload").onclick = () => location.reload();
+}
+
 /** On a space page: the header with the space name, its "＋" and the 全部 link, and the tab title. */
 function wireSpace() {
   if (space === null) return;
@@ -2137,6 +2145,7 @@ function wire() {
   wireScreenInput();
   wireListControls();
   wireSpace();
+  wireReload();
   wireCreateAndClose();
   wireIssues();
   wireHandoff();

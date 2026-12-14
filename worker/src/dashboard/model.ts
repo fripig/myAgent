@@ -337,6 +337,11 @@ export function parsePrefs(text: string | null, defaultOptions: ListOptions = DE
 /** Defaults on a space page: as on the main page, but grouped by host. */
 export const SPACE_DEFAULT_OPTIONS: ListOptions = { ...DEFAULT_OPTIONS, groupBy: "host" };
 
+/** Whether the page runs as the installed app (no browser toolbar, so no reload control of its own). */
+export function isStandalone(env: { matchMedia?: (q: string) => { matches: boolean }; standalone?: unknown }): boolean {
+  return env.standalone === true || Boolean(env.matchMedia?.("(display-mode: standalone)").matches);
+}
+
 /** The space a page shows, from its `space` query parameter (trimmed); null for the main page. */
 export function spaceFromQuery(search: string): string | null {
   const space = new URLSearchParams(search).get("space")?.trim() ?? "";
