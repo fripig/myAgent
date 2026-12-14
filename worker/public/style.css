@@ -42,6 +42,17 @@ button, textarea { font: inherit; color: inherit; }
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .bar h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.space-head { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 8px; min-width: 0; }
+.space-head[hidden] { display: none; }
+.space-sep { color: var(--muted); }
+#space-name { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-head .add { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--accent); cursor: pointer; padding: 0 8px; font-size: 14px; line-height: 20px; }
+.space-all { color: var(--accent); font-size: 13px; text-decoration: none; white-space: nowrap; }
+/* Phones: the space name gets its own line under the title instead of squeezing the header. */
+@media (max-width: 599px) {
+  .bar { flex-wrap: wrap; row-gap: 6px; }
+  .space-head { order: 3; flex-basis: 100%; margin: 0; }
+}
 .push { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 12px; font-size: 12px; color: var(--muted); }
 .push[hidden] { display: none; }
 .push[data-state="on"] #push-label { color: var(--ok); }
@@ -94,6 +105,9 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
 .summary-actions { display: flex; gap: 12px; }
 .host-head .toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .host-head .caret { width: 1em; color: var(--muted); }
+/* ↗ opens the workspace as its own page (space page); it sits before "＋" when both are shown. */
+.host-head .space-link { margin-left: auto; border: 1px solid var(--line); border-radius: 6px; color: var(--accent); padding: 0 8px; font-size: 14px; line-height: 20px; text-decoration: none; }
+.host-head .space-link + .add { margin-left: 6px; }
 .host-head .add { margin-left: auto; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--accent); cursor: pointer; padding: 0 8px; font-size: 14px; line-height: 20px; }
 .list-feedback { margin: 0; font-size: 13px; color: var(--ok); }
 .list-feedback[data-kind="error"] { color: var(--danger); font-family: var(--mono); }

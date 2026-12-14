@@ -25,6 +25,7 @@ const NODE_TESTS = [
   "test/push-sw.test.ts",
   "test/recap.test.ts",
   "test/report.test.ts",
+  "test/space.test.ts",
   "test/copy.test.ts",
 ];
 const PUSH_DISABLED = "test/push-disabled.test.ts";

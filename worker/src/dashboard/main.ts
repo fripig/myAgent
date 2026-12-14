@@ -67,7 +67,6 @@ import {
 } from "./spectra.ts";
 import {
   PENDING_FEEDBACK,
-  PREFS_KEY,
   clockTime,
   actionFeedback,
   answerKeys,
@@ -130,6 +129,13 @@ import {
   serializePrefs,
   termBytes,
   view,
+  spaceFromQuery,
+  spaceModel,
+  spaceUrl,
+  prefsKey,
+  allRows,
+  SPACE_DEFAULT_OPTIONS,
+  DEFAULT_OPTIONS,
   watchPlan,
   retryAfterRefusal,
   shouldRetryWatch,
@@ -137,6 +143,7 @@ import {
   type Group,
   type GroupBy,
   type ListOptions,
+  type Model,
   type TermState,
   type SortBy,
   type Row,
@@ -168,8 +175,15 @@ let renewTimer: ReturnType<typeof setInterval> | undefined;
 let watchRetry: WatchRetry | null = null;
 /** How long after a refusal to try again even if no list update arrives. */
 const WATCH_RETRY_MS = 1000;
-/** List grouping, sort and filters; all but the search text are kept in localStorage. */
-let opts: ListOptions = { ...parsePrefs(loadPrefs()), query: "" };
+/** The space this page shows (`/?space=<name>`), or null on the main page; fixed for the page's life. */
+const space = spaceFromQuery(location.search);
+/** List grouping, sort and filters; all but the search text are kept in localStorage, per page. */
+let opts: ListOptions = { ...parsePrefs(loadPrefs(), space === null ? DEFAULT_OPTIONS : SPACE_DEFAULT_OPTIONS), query: "" };
+
+/** What the list, inboxes, selection and create form read: the whole model, or only this page's space. */
+function listed(): Model {
+  return space === null ? model : spaceModel(model, space);
+}
 const pending = new Map<string, { resolve: (r: ResultFrame) => void; timer: ReturnType<typeof setTimeout> }>();
 /** The header's notification control; frames go out only while the socket is open. */
 const push = createPushControl((frame) => {
@@ -319,7 +333,7 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
 
 function loadPrefs(): string | null {
   try {
-    return localStorage.getItem(PREFS_KEY);
+    return localStorage.getItem(prefsKey(space));
   } catch {
     return null; // storage unavailable: keep the defaults in memory
   }
@@ -327,7 +341,7 @@ function loadPrefs(): string | null {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, serializePrefs(opts));
+    localStorage.setItem(prefsKey(space), serializePrefs(opts));
   } catch {
     // storage unavailable or full: the choices still apply until the page closes
   }
@@ -380,7 +394,8 @@ function syncControls() {
 }
 
 function render() {
-  const v = view(model, opts);
+  const shownModel = listed();
+  const v = view(shownModel, opts);
   const active = filtersActive(opts);
 
   syncControls();
@@ -402,7 +417,7 @@ function render() {
   $("needs-count").textContent = String(v.needsInput.length);
   $("needs-list").replaceChildren(...v.needsInput.map((r) => rowButton(r, true)));
 
-  const inbox = reportInbox(model, new Set(answeredReports));
+  const inbox = reportInbox(shownModel, new Set(answeredReports));
   const reports = $("reports");
   reports.hidden = inbox.length === 0;
   $("reports-count").textContent = String(inbox.length);
@@ -431,7 +446,18 @@ function render() {
       toggle.append(caret, name, state);
       toggle.onclick = () => setOptions(toggleCollapsed(opts, collapseKey(opts.groupBy, g.key)));
       h.append(toggle);
-      if (opts.groupBy === "workspace" && onlineHosts(model).length > 0) {
+      if (opts.groupBy === "workspace" && space === null) {
+        const link = document.createElement("a");
+        link.className = "space-link";
+        link.href = spaceUrl(g.key);
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = "↗";
+        link.setAttribute("aria-label", `在新分頁開啟 ${g.title} space`);
+        h.append(link);
+      }
+      // A space page has its own "＋" in the header, so its groups get none.
+      if (opts.groupBy === "workspace" && space === null && onlineHosts(model).length > 0) {
         const add = document.createElement("button");
         add.type = "button";
         add.className = "add";
@@ -451,14 +477,17 @@ function render() {
     }),
   );
   if (creatingKey !== null) syncCreateHosts();
+  const spaceEmpty = space !== null && v.hostStates.length > 0 && allRows(shownModel).length === 0;
   $("empty").hidden = v.hostStates.length > 0;
-  $("no-match").hidden = v.hostStates.length === 0 || v.shown > 0;
+  $("no-match").hidden = v.hostStates.length === 0 || v.shown > 0 || spaceEmpty;
+  $("space-empty").hidden = !spaceEmpty;
+  if (space !== null) $("space-add").hidden = spaceEmpty || onlineHosts(model).length === 0;
   renderPanel();
 }
 
 function currentRow(): Row | undefined {
   if (!selected) return undefined;
-  return findRow(model, selected.host, selected.address);
+  return findRow(listed(), selected.host, selected.address);
 }
 
 function renderPanel() {
@@ -941,8 +970,8 @@ async function sendWatch(key: WatchKey) {
 /** Watch the selected session again after a `target_not_allowed` refusal, once its host lists it. */
 function retryWatch() {
   const sel = selected ? { host: selected.host, target: selected.address } : null;
-  const listed = selected !== null && findRow(model, selected.host, selected.address) !== undefined;
-  if (!watchRetry || !shouldRetryWatch(watchRetry, sel, watching, listed)) return;
+  const isListed = selected !== null && findRow(listed(), selected.host, selected.address) !== undefined;
+  if (!watchRetry || !shouldRetryWatch(watchRetry, sel, watching, isListed)) return;
   watchRetry = { ...watchRetry, left: watchRetry.left - 1 };
   syncWatch();
 }
@@ -1199,12 +1228,12 @@ function followScreen() {
 let openRequest = sessionFromQuery(location.search);
 
 function openRequested() {
-  if (!openRequest || !findRow(model, openRequest.host, openRequest.address)) return;
+  if (!openRequest || !findRow(listed(), openRequest.host, openRequest.address)) return;
   const { host, address } = openRequest;
   openRequest = null;
   select(host, address);
   // Dropped only once the session is open: a reload before its host is listed still opens it.
-  if (sessionFromQuery(location.search)) history.replaceState(null, "", location.pathname);
+  if (sessionFromQuery(location.search)) history.replaceState(null, "", space === null ? location.pathname : spaceUrl(space));
 }
 
 function select(host: string, address: string) {
@@ -1285,13 +1314,14 @@ function setCreateStatus(kind: "pending" | "error" | "none", text = "") {
 
 /** The workspace group the form is for, as currently shown. */
 function creatingGroup() {
-  return creatingKey === null ? undefined : view(model, opts).groups.find((g) => g.key === creatingKey);
+  // Always the workspace group, whatever the list's grouping (a space page groups by host by default).
+  return creatingKey === null ? undefined : view(listed(), { ...opts, groupBy: "workspace" }).groups.find((g) => g.key === creatingKey);
 }
 
 /** Keep the host select in step with the hosts that can still start a session in that workspace. */
 function syncCreateHosts() {
   const g = creatingGroup();
-  const { hosts, preselect } = g ? createHostChoice(model, g) : { hosts: [], preselect: undefined };
+  const { hosts, preselect } = g ? createHostChoice(listed(), g) : { hosts: [], preselect: undefined };
   const select = $<HTMLSelectElement>("create-host");
   const current = select.value;
   if ([...select.options].map((o) => o.value).join("\n") !== hosts.join("\n")) {
@@ -1306,7 +1336,7 @@ function syncCreateHosts() {
 
 /** The host the form would create on now: the host select when it is shown, else the only host. */
 function creatingHost(g: Group): string | undefined {
-  const { hosts } = createHostChoice(model, g);
+  const { hosts } = createHostChoice(listed(), g);
   return hosts.length > 1 ? $<HTMLSelectElement>("create-host").value : hosts[0];
 }
 
@@ -2057,6 +2087,17 @@ function wireSpectra() {
   };
 }
 
+/** On a space page: the header with the space name, its "＋" and the 全部 link, and the tab title. */
+function wireSpace() {
+  if (space === null) return;
+  document.title = `${space} · ${document.title}`;
+  $("space-name").textContent = space;
+  $("space-empty").textContent = `沒有 ${space} 的 session`;
+  $("space-add").setAttribute("aria-label", `在 ${space} 新建 session`);
+  $("space-add").onclick = () => openCreate(space);
+  $("space-head").hidden = false;
+}
+
 function wireListControls() {
   $<HTMLInputElement>("q").oninput = (e) => {
     opts = { ...opts, query: (e.target as HTMLInputElement).value };
@@ -2064,7 +2105,8 @@ function wireListControls() {
   };
   $<HTMLSelectElement>("group-by").onchange = (e) => {
     const groupBy = (e.target as HTMLSelectElement).value as GroupBy;
-    if (groupBy !== "workspace") closeCreate(); // "＋" exists only under workspace grouping
+    // On the main page "＋" exists only under workspace grouping; a space page's "＋" sits in its header.
+    if (groupBy !== "workspace" && space === null) closeCreate();
     setOptions({ ...opts, groupBy });
   };
   $<HTMLSelectElement>("sort-by").onchange = (e) => setOptions({ ...opts, sortBy: (e.target as HTMLSelectElement).value as SortBy });
@@ -2079,7 +2121,7 @@ function wireListControls() {
   $<HTMLInputElement>("hide-idle").onchange = (e) => setOptions({ ...opts, hideIdle: (e.target as HTMLInputElement).checked });
   $("clear").onclick = () => setOptions(clearFilters(opts));
   // Every group of the current grouping, including ones the search or filters hide right now.
-  $("collapse-all").onclick = () => setOptions(collapseAll(opts, view(model, clearFilters(opts)).groups));
+  $("collapse-all").onclick = () => setOptions(collapseAll(opts, view(listed(), clearFilters(opts)).groups));
   $("expand-all").onclick = () => setOptions(expandAll(opts));
 }
 
@@ -2094,6 +2136,7 @@ function wire() {
   renderFontButtons();
   wireScreenInput();
   wireListControls();
+  wireSpace();
   wireCreateAndClose();
   wireIssues();
   wireHandoff();

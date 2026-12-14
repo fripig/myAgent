@@ -314,8 +314,8 @@ const COLLAPSE_KEY = /^(?:(?:host|workspace):.+|status:.*)$/s;
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** Stored choices, each field falling back to its default when missing or invalid. */
-export function parsePrefs(text: string | null): ListPrefs {
-  const { query: _query, ...defaults } = DEFAULT_OPTIONS;
+export function parsePrefs(text: string | null, defaultOptions: ListOptions = DEFAULT_OPTIONS): ListPrefs {
+  const { query: _query, ...defaults } = defaultOptions;
   let o: unknown;
   try {
     o = text === null ? null : JSON.parse(text);
@@ -332,6 +332,34 @@ export function parsePrefs(text: string | null): ListPrefs {
     hideIdle: r.hideIdle === true,
     collapsed: strings(r.collapsed).filter((k) => COLLAPSE_KEY.test(k)).slice(0, MAX_COLLAPSED),
   };
+}
+
+/** Defaults on a space page: as on the main page, but grouped by host. */
+export const SPACE_DEFAULT_OPTIONS: ListOptions = { ...DEFAULT_OPTIONS, groupBy: "host" };
+
+/** The space a page shows, from its `space` query parameter (trimmed); null for the main page. */
+export function spaceFromQuery(search: string): string | null {
+  const space = new URLSearchParams(search).get("space")?.trim() ?? "";
+  return space === "" ? null : space;
+}
+
+/** The URL of a space page. */
+export function spaceUrl(space: string): string {
+  return `/?space=${encodeURIComponent(space)}`;
+}
+
+/** The `localStorage` key for a page's list choices: the main page's, or one space's. */
+export function prefsKey(space: string | null): string {
+  return space === null ? PREFS_KEY : `${PREFS_KEY}.space:${space}`;
+}
+
+/** The model as a space page sees it: every host and its state, only the space's terminals. */
+export function spaceModel(m: Model, space: string): Model {
+  const hosts = new Map<string, HostState>();
+  for (const [host, h] of m.hosts) {
+    hosts.set(host, { ...h, terminals: new Map([...h.terminals].filter(([, t]) => workspaceOf(t) === space)) });
+  }
+  return { hosts };
 }
 
 /** The choices to store, without the search text. */

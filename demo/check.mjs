@@ -290,6 +290,69 @@ try {
     const switched = await p.locator("#p-label").filter({ hasText: "docs-site / 1" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
     check(switched, `${w}px: an open-session message switches to docs-site / 1`);
 
+    // Space page: "↗" on workspace groups opens /?space=<name> with only that workspace, its own list choices.
+    await p.goto(PAGE);
+    await p.evaluate(() => localStorage.clear());
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    await p.locator("#group-by").selectOption("workspace");
+    const link = await p.locator(".host-head", { hasText: "acme-web" }).locator("a.space-link").evaluate((a) => ({ href: a.getAttribute("href"), target: a.target, rel: a.rel, label: a.getAttribute("aria-label") }));
+    check(link.href === "/?space=acme-web" && link.target === "_blank" && link.rel === "noopener" && link.label === "在新分頁開啟 acme-web space", `${w}px: acme-web group has a ↗ to its space page (got ${JSON.stringify(link)})`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.locator(".host-head", { hasText: "acme-web" }).screenshot({ path: `${OUT}space-link-${w}.png` });
+    const mainPrefs = await p.evaluate(() => localStorage.getItem("csr.listPrefs"));
+    await p.locator("#group-by").selectOption("host");
+    check((await p.locator("a.space-link").count()) === 0, `${w}px: no ↗ under host grouping`);
+    await p.locator("#group-by").selectOption("workspace");
+    const mainAfter = await p.evaluate(() => localStorage.getItem("csr.listPrefs"));
+    await p.goto(`${PAGE}?space=acme-web`);
+    await p.locator("#groups .row").first().waitFor({ timeout: 10_000 });
+    const sp = await p.evaluate(() => ({
+      title: document.title,
+      head: !document.querySelector("#space-head").hidden,
+      name: document.querySelector("#space-name").textContent,
+      all: document.querySelector("#space-all").getAttribute("href"),
+      groupBy: document.querySelector("#group-by").value,
+      rows: [...document.querySelectorAll("#groups .row .label")].map((e) => e.textContent).sort(),
+      links: document.querySelectorAll("a.space-link").length,
+      add: !document.querySelector("#space-add").hidden,
+      nameCut: document.querySelector("#space-name").scrollWidth > document.querySelector("#space-name").clientWidth,
+      pushH: Math.round(document.querySelector("#push-on").getBoundingClientRect().height),
+    }));
+    check(!sp.nameCut, `${w}px: space name fully visible in the header`);
+    check(sp.pushH <= 36, `${w}px: header buttons stay on one line on the space page (開啟通知 ${sp.pushH}px high)`);
+    check(sp.head && sp.name === "acme-web" && sp.all === "/" && sp.title.startsWith("acme-web · "), `${w}px: space page header and title (got ${JSON.stringify(sp)})`);
+    check(sp.groupBy === "host" && sp.links === 0 && sp.add, `${w}px: space page groups by host, has ＋ and no ↗ (got ${JSON.stringify(sp)})`);
+    check(sp.rows.length > 0 && sp.rows.every((l) => l.startsWith("acme-web")), `${w}px: space page lists only acme-web sessions (got ${JSON.stringify(sp.rows)})`);
+    check(!(await p.locator("#needs-list .row", { hasText: "mobile-app" }).count()), `${w}px: 需要輸入 on the space page holds no other workspace`);
+    // ＋ in the space header under host grouping opens the form for the acme-web workspace group.
+    await p.locator("#space-add").click();
+    const form = await p.evaluate(() => ({
+      shown: !document.querySelector("#create-form").hidden,
+      title: document.querySelector("#create-title").textContent,
+      hosts: [...document.querySelectorAll("#create-host option")].map((o) => o.value),
+      host: document.querySelector("#create-host").value,
+      cwdShown: !document.querySelector("#create-cwd-wrap").hidden,
+    }));
+    check(form.shown && form.title === "在 acme-web 新建 session" && form.hosts.length === 3 && form.host === "buildbox" && !form.cwdShown, `${w}px: space header ＋ opens the acme-web create form with its host choice (got ${JSON.stringify(form)})`);
+    await p.locator("#create-cancel").click();
+    await p.locator("#group-by").selectOption("workspace");
+    const plus = { group: await p.locator(".host-head .add").count(), header: await p.locator("#space-add").isVisible() };
+    check(plus.group === 0 && plus.header, `${w}px: a space page grouped by workspace keeps only the header ＋ (got ${JSON.stringify(plus)})`);
+    await p.locator("#group-by").selectOption("status");
+    const stored = await p.evaluate(() => ({ main: localStorage.getItem("csr.listPrefs"), space: localStorage.getItem("csr.listPrefs.space:acme-web") }));
+    check(stored.main === mainAfter && mainAfter !== null && JSON.parse(stored.space ?? "{}").groupBy === "status", `${w}px: space choices stored apart from the main page (main before ${mainPrefs}, got ${JSON.stringify(stored)})`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}space-${w}.png` });
+    await p.goto(`${PAGE}?space=nothing-here`);
+    await p.locator("#host-line span").first().waitFor({ timeout: 10_000 });
+    await p.waitForFunction(() => !document.querySelector("#space-empty").hidden, null, { timeout: 10_000 }).catch(() => {});
+    const none = await p.evaluate(() => ({ text: document.querySelector("#space-empty").textContent, shown: !document.querySelector("#space-empty").hidden, add: !document.querySelector("#space-add").hidden, noMatch: !document.querySelector("#no-match").hidden }));
+    check(none.shown && none.text === "沒有 nothing-here 的 session" && !none.add && !none.noMatch, `${w}px: unknown space shows its empty line and no ＋ (got ${JSON.stringify(none)})`);
+    // A notification link on a space page keeps the space in the URL.
+    await p.goto(`${PAGE}?space=acme-web&host=studio&address=t2`);
+    const spOpened = await p.locator("#p-label").filter({ hasText: "acme-web / 2" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check(spOpened && (await p.evaluate(() => location.search)) === "?space=acme-web", `${w}px: a session link on a space page opens it and keeps ?space=acme-web`);
+    await p.evaluate(() => localStorage.clear());
+
     console.log(`${String(w).padStart(4)}px  name ${String(m.title).padStart(3)}px${m.cut ? " CUT" : ""}`);
     await ctx.close();
   }

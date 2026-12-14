@@ -16,6 +16,12 @@
   <body>
     <header class="bar">
       <h1>Claude sessions</h1>
+      <span id="space-head" class="space-head" hidden>
+        <span class="space-sep" aria-hidden="true">›</span>
+        <strong id="space-name"></strong>
+        <button id="space-add" type="button" class="add" hidden>＋</button>
+        <a id="space-all" class="space-all" href="/">全部</a>
+      </span>
       <span id="push" class="push" hidden>
         <span id="push-label"></span>
         <button id="push-on" type="button" class="push-btn" hidden>開啟通知</button>
@@ -93,6 +99,7 @@
         </div>
         <div id="groups"></div>
         <p id="no-match" class="empty" hidden>沒有符合條件的 session</p>
+        <p id="space-empty" class="empty" hidden></p>
         <p id="empty" class="empty">等待主機回報…</p>
       </section>
 
