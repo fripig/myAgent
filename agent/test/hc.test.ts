@@ -61,10 +61,12 @@ test("hc failures are reported, not fatal: a hanging hc is killed at the timeout
   const slow = join(dir, "hc");
   writeFileSync(slow, '#!/bin/sh\nif [ "$1" = read ]; then sleep 5; fi\necho \'{"terminals":[]}\'\n');
   chmodSync(slow, 0o755);
-  const hc = createHc(execRunner(slow), 200);
+  // 1 s, not less: the later `ls` gets the same budget to spawn /bin/sh, which took over 200 ms
+  // under a loaded machine (issue #6). The production timeout is LIMITS.hcTimeoutMs (10 s).
+  const hc = createHc(execRunner(slow), 1000);
   const started = Date.now();
-  await assert.rejects(hc.read("t4x"), (err: unknown) => err instanceof HcFailure && /timed out/.test(err.detail));
-  assert.ok(Date.now() - started < 2000, "killed well before the 5 s sleep ends");
+  await assert.rejects(hc.read("t4x"), (err: unknown) => err instanceof HcFailure && /timed out after 1000 ms/.test(err.detail));
+  assert.ok(Date.now() - started < 4000, "killed well before the 5 s sleep ends");
   assert.deepEqual(await hc.ls(), []);
 });
 
