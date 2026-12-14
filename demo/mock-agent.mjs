@@ -123,13 +123,27 @@ const t = (address, where, status, turn, cwd, extra = {}) => ({ address, agent: 
 // Claude Code recaps, as a host agent reads them from the session transcript; recapAt is relative to start-up.
 const MIN = 60_000;
 const recap = (text, agoMs) => ({ recap: text, recapAt: Date.now() - agoMs });
+// Session reports (`csr-report` blocks), as a host agent reads them; one of each kind the dashboard shows.
+const ISSUE_URL = "https://github.com/example/acme-web/issues";
+const report = (id, agoMs, fields) => ({
+  report: { id, at: Date.now() - agoMs, issue: null, commits: [], verification: [], blockers: [], decisions: [], post: "none", ...fields },
+});
+const reportId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 const hosts = {
   studio: {
     terms: [
       t("t1", "acme-web / 1", "blocked", 12, "acme-web", { statusKind: "permission", statusMsg: "Bash: npm test -- cart" }),
       t("t2", "acme-web / 2", "working", 5, "acme-web", recap("首頁圖片改成 lazy loading 已完成，剩商品列表頁。下一步請你確認縮圖要不要一起改。", 12 * MIN)),
-      t("t3", "docs-site / 1", "idle", 3, "docs-site"),
+      t("t3", "docs-site / 1", "idle", 3, "docs-site", report(reportId(1), 25 * MIN, {
+        issue: 27,
+        summary: "安裝說明改成新版 CLI 的步驟，並補上升級注意事項。",
+        commits: [{ sha: "4e1f0a2", title: "docs: 更新安裝說明" }],
+        verification: [{ command: "npm run build", result: "passed" }],
+        post: "posted",
+        url: `${ISSUE_URL}/27#issuecomment-1001`,
+        postedUrl: `${ISSUE_URL}/27#issuecomment-1001`,
+      })),
       // Started by the codex launcher: herdr-core reports no agent or status, only the csr.launcher tag.
       t("t7", "acme-web / 購物車重構", "", 0, "acme-web", { agent: "", launcher: "codex", name: "購物車重構" }),
     ],
@@ -155,7 +169,14 @@ const hosts = {
           3 * 24 * 60 * MIN + 5 * MIN,
         ),
       ),
-      t("t5", "api-gateway / 1", "working", 7, "api-gateway"),
+      t("t5", "api-gateway / 1", "idle", 7, "api-gateway", report(reportId(2), 8 * MIN, {
+        issue: 31,
+        summary: "rate limit 監控已上線，p95 從 820 ms 降到 310 ms。",
+        commits: [{ sha: "9c3d7b1", title: "加上 rate limit 指標" }],
+        verification: [{ command: "npm test", result: "42 passed" }],
+        decisions: [{ question: "告警門檻要設多少？", options: ["每分鐘 100 次", "每分鐘 300 次"] }],
+        post: "review",
+      })),
     ],
     screen: { t1: "mobile-question", t2: ["generic", "~/code/mobile-app", "整理 release note"], t5: ["generic", "~/code/api-gateway", "加上 rate limit 的監控"] },
   },
@@ -167,7 +188,9 @@ const hosts = {
         cwd: HOME,
         dir: `${HOME}/infra`,
         ...recap("terraform plan 有 3 筆變更，其中一筆說明含 <img src=x onerror=alert(1)>，等你確認後再 apply。", 3 * 60 * MIN + 10 * MIN),
-      }), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline"), t("t3", "acme-web / ci", "idle", 4, "acme-web")],
+      }), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline", report(reportId(3), 40 * MIN, {
+        summary: "重跑昨天失敗的批次，已全部完成。",
+      })), t("t3", "acme-web / ci", "idle", 4, "acme-web", { reportInvalid: Date.now() - 2 * MIN })],
     screen: { t3: ["generic", "~/code/acme-web", "修好 CI 的快取設定"], t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
   },
 };
@@ -340,6 +363,15 @@ function startHost(host) {
         h.terms.push(rec);
         h.screen[address] = ["generic", dir.replace(HOME, "~/code"), cmd.text ?? "新 session"];
         ok(cmd, { address });
+        return snapshot();
+      }
+      case "post-report": {
+        // Like the real agent: only the current report, only with an issue; the comment URL comes back.
+        const r = h.terms.find((x) => x.address === target)?.report;
+        if (!r || r.id !== cmd.text) return send({ type: "result", id: cmd.id, origin, ok: false, error: "report_changed" });
+        if (r.issue === null) return send({ type: "result", id: cmd.id, origin, ok: false, error: "no_issue" });
+        r.postedUrl ??= `${ISSUE_URL}/${r.issue}#issuecomment-2002`;
+        ok(cmd, { url: r.postedUrl });
         return snapshot();
       }
       case "issues":

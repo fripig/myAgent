@@ -116,6 +116,33 @@ try {
     await p.goto(PAGE);
     await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
 
+    // Session reports: posting label on rows, the 待處理回報 inbox, and the panel's 貼到 issue / 接手.
+    const labelOf = (label) => p.locator("#groups .row", { hasText: label }).first().locator(".report-label").innerText().catch(() => "");
+    const labels = { docs: await labelOf("docs-site / 1"), api: await labelOf("api-gateway / 1"), pipe: await labelOf("data-pipeline / 1"), ci: await labelOf("acme-web / ci") };
+    check(labels.docs === "已貼" && labels.api === "待確認" && labels.pipe === "未貼" && labels.ci === "回報格式錯誤", `${w}px: report labels 已貼 / 待確認 / 未貼 / 回報格式錯誤 (got ${JSON.stringify(labels)})`);
+    check((await p.locator("#reports").isVisible()) && (await p.locator("#reports-list .row", { hasText: "api-gateway / 1" }).count()) === 1, `${w}px: 待處理回報 lists api-gateway / 1`);
+    check((await p.locator("#reports-list .row", { hasText: "docs-site / 1" }).count()) === 0, `${w}px: a posted report without decisions is not in 待處理回報`);
+    await p.locator("#groups .row", { hasText: "api-gateway / 1" }).first().click();
+    const rep = await p.locator("#p-report").innerText().catch(() => "");
+    check(rep.includes("#31") && rep.includes("告警門檻要設多少？") && rep.includes("npm test"), `${w}px: the panel shows the whole report (got "${rep.slice(0, 60)}")`);
+    check(await p.locator("#post-report").isVisible(), `${w}px: 貼到 issue shown for a review report`);
+    await p.locator("#handoff-open").click();
+    check((await p.locator("#handoff-reminder").isVisible()) && (await p.locator("#handoff-start").isEnabled()), `${w}px: 接手 shows the unposted reminder and 開始 stays enabled`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}report-${w}.png` });
+    if (w === WIDTHS.at(-1)) {
+      // Post once, at the last width only, since it changes the mock's state.
+      await p.locator("#post-report").click();
+      const posted = await p
+        .locator("#groups .row", { hasText: "api-gateway / 1" })
+        .first()
+        .locator(".report-label", { hasText: "已貼" })
+        .waitFor({ timeout: 10_000 })
+        .then(() => true, () => false);
+      check(posted, `${w}px: 貼到 issue turns the row label into 已貼`);
+    }
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+
     const tagged = p.locator("#groups .row", { hasText: "購物車重構" }).filter({ hasText: "Codex" });
     check((await tagged.count()) === 1, `${w}px: tagged Codex session listed with its launcher label`);
     check((await tagged.locator(".pill").innerText().catch(() => "")) === "?", `${w}px: tagged Codex session shows status ?`);

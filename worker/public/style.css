@@ -140,6 +140,31 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
 .row .recap-age { flex: none; }
 .recap-age { opacity: 0.75; white-space: nowrap; }
 .panel-recap { margin: 0; padding: 8px 12px; color: var(--muted); font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
+/* Session report: one more row line (label, clamped summary, age) and the whole report in the panel. */
+.row .report { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.4; display: flex; align-items: flex-end; gap: 6px; }
+.row .report-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; }
+.row .report .recap-age { flex: none; }
+.report-label { flex: none; align-self: flex-start; font-weight: 600; white-space: nowrap; }
+.report-label[data-post="review"] { color: var(--accent); }
+.report-label[data-post="invalid"] { color: var(--danger); }
+.panel-report { padding: 8px 12px; font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.report-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.report-summary { margin: 4px 0; white-space: pre-wrap; }
+.report-section h3 { margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+.report-list { margin: 0; padding-left: 18px; }
+.report-q { margin: 0 0 4px; font-weight: 600; }
+.report-option, .report-action {
+  min-height: 36px; margin: 0 6px 4px 0; padding: 4px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface); color: inherit; font-size: 14px; cursor: pointer;
+}
+.report-option:disabled, .report-action:disabled { opacity: 0.5; cursor: default; }
+.report-actions { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.report-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.report-buttons .report-action { margin: 0; }
+.report-reminder { font-size: 12px; color: var(--danger); }
+.inbox-actions { padding: 0 14px 10px; }
+.report-status { margin: 4px 0; font-size: 12px; color: var(--muted); }
+.report-status[data-kind="error"] { color: var(--danger); font-family: var(--mono); }
 .status-msg { margin: 0; padding: 8px 12px; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
 .offline-note { margin: 0; padding: 8px 12px; color: var(--danger); font-size: 13px; }
 .screen {

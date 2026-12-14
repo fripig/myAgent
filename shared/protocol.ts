@@ -5,7 +5,7 @@
 /** Statuses that put a terminal in the dashboard's "Needs input" group (measured in task 1.1). */
 export const NEEDS_INPUT_STATUSES: readonly string[] = ["blocked"];
 
-export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues", "spectra", "spectra-doc"] as const;
+export const ACTIONS = ["list", "read", "send", "key", "interrupt", "watch", "unwatch", "mouse", "create", "close", "issues", "spectra", "spectra-doc", "post-report"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Keys the dashboard offers and the host agent accepts. */
@@ -73,6 +73,29 @@ export const LIMITS = {
   pushTtlSeconds: 3600,
   /** Longest Claude Code recap kept on a terminal (measured: 588 recaps were at most 286 characters, 2026-12-09). */
   maxRecapChars: 400,
+  /** Longest `summary` kept in a session report (estimate: a few sentences; revisit after use). */
+  maxReportSummaryChars: 600,
+  /** Longest other string kept in a session report (commit title, command, result, blocker, question). */
+  maxReportStringChars: 200,
+  /** Longest decision option kept in a session report (a button label). */
+  maxReportOptionChars: 80,
+  /** Longest comment URL kept in a session report. */
+  maxReportUrlChars: 500,
+  /** Most commits kept in a session report. */
+  maxReportCommits: 20,
+  /** Most verification entries kept in a session report. */
+  maxReportVerification: 10,
+  /** Most blockers kept in a session report. */
+  maxReportBlockers: 10,
+  /** Most decisions kept in a session report. */
+  maxReportDecisions: 5,
+  /** Fewest and most options of one decision. */
+  minReportOptions: 2,
+  maxReportOptions: 4,
+  /** Most posted report ids the host agent remembers. */
+  maxPostedReports: 500,
+  /** Most answered report ids one browser remembers. */
+  maxAnsweredReports: 200,
 } as const;
 
 export type ErrorCode =
@@ -88,7 +111,10 @@ export type ErrorCode =
   | "issues_failed"
   | "spectra_failed"
   | "launcher_not_allowed"
-  | "cwd_not_allowed";
+  | "cwd_not_allowed"
+  | "report_changed"
+  | "no_issue"
+  | "post_failed";
 
 /** One herdr-core terminal as reported by a host agent (local terminals only). */
 export interface Terminal {
@@ -108,8 +134,34 @@ export interface Terminal {
   recap?: string;
   /** When Claude Code wrote `recap`, epoch milliseconds. */
   recapAt?: number;
+  /** Latest `csr-report` block Claude wrote in this session, checked and bounded. Only on `claude-code` terminals. */
+  report?: SessionReport;
+  /** Epoch milliseconds of the latest `csr-report` block when it failed the format check (then no `report`). */
+  reportInvalid?: number;
   /** Claude Code's own working directory (what `create` beside it uses); `cwd` is the terminal's. Only on `claude-code` terminals. */
   dir?: string;
+}
+
+export const REPORT_POSTS = ["posted", "review", "none"] as const;
+export type ReportPost = (typeof REPORT_POSTS)[number];
+
+/** A session report (session-report "Report block convention") as read by the host agent. */
+export interface SessionReport {
+  /** `uuid` of the transcript line holding the block. */
+  id: string;
+  /** `timestamp` of that line, epoch milliseconds. */
+  at: number;
+  issue: number | null;
+  summary: string;
+  commits: { sha: string; title: string }[];
+  verification: { command: string; result: string }[];
+  blockers: string[];
+  decisions: { question: string; options: string[] }[];
+  post: ReportPost;
+  /** The comment URL Claude gave with `post: "posted"`. */
+  url?: string;
+  /** Where the report is on the issue: `url` when Claude posted it, or what the agent recorded when it did. */
+  postedUrl?: string;
 }
 
 export const MOUSE_KINDS = ["press", "release", "wheel-up", "wheel-down"] as const;

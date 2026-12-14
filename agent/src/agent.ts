@@ -13,7 +13,8 @@ import { Backoff, BACKOFF_RESET_AFTER_MS } from "./backoff.ts";
 import type { Hc, HcTerminalRecord } from "./hc.ts";
 import { StatusTracker, realClock, type Clock } from "./status.ts";
 import { isLocal } from "./terminals.ts";
-import type { Recap, RecapReader } from "./recap.ts";
+import type { RecapReader, TranscriptFacts } from "./recap.ts";
+import type { PostedStore } from "./post.ts";
 
 export const SNAPSHOT_INTERVAL_MS = 60_000;
 export const EVENTS_RESTART_MS = 2000;
@@ -64,6 +65,8 @@ export interface AgentDeps {
   dirs?: DirCheck;
   /** Reads Claude Code recaps for snapshots; without it no terminal carries a recap. */
   recap?: RecapReader;
+  /** Report ids this agent posted; with `recap` and `issues` it enables `post-report`. */
+  posted?: PostedStore;
   clock?: Clock;
   backoff?: Backoff;
   log?: (msg: string) => void;
@@ -216,10 +219,11 @@ export class Agent {
   }
 
   private async onCmd(frame: CmdFrame): Promise<void> {
-    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues, this.launchers, this.deps.dirs);
+    const reports = this.deps.recap && this.deps.posted ? { reader: this.deps.recap, posted: this.deps.posted } : undefined;
+    const result = await handleCmd(frame, this.deps.hc, this.watcher, this.deps.issues, this.launchers, this.deps.dirs, reports);
     if (result) this.sendFrame(result);
-    // A created or closed terminal changes the list: send it now rather than at the next minute.
-    if (result?.ok && (frame.action === "create" || frame.action === "close")) await this.refreshSnapshot();
+    // A created or closed terminal, or a posted report, changes the list: send it now rather than at the next minute.
+    if (result?.ok && (frame.action === "create" || frame.action === "close" || frame.action === "post-report")) await this.refreshSnapshot();
   }
 
   private sendFrame(frame: Frame): void {
@@ -266,8 +270,17 @@ export class Agent {
     }
     await this.lookupDirs(records);
     records = records.map((r) => {
-      const recap = r.launcher === undefined ? recaps.get(r.address) : undefined;
-      const withRecap = recap ? { ...r, recap: recap.recap, recapAt: recap.recapAt } : r;
+      const facts = r.launcher === undefined ? recaps.get(r.address) : undefined;
+      let withRecap: HcTerminalRecord = facts?.recap ? { ...r, recap: facts.recap.recap, recapAt: facts.recap.recapAt } : r;
+      if (facts?.report) {
+        if ("report" in facts.report) {
+          const report = facts.report.report;
+          const recorded = report.postedUrl === undefined ? this.deps.posted?.get(report.id) : undefined;
+          withRecap = { ...withRecap, report: recorded === undefined ? report : { ...report, postedUrl: recorded } };
+        } else {
+          withRecap = { ...withRecap, reportInvalid: facts.report.invalid };
+        }
+      }
       const dir = r.agent === "claude-code" ? this.claudeDirs.get(r.address) : undefined;
       return dir ? { ...withRecap, dir } : withRecap;
     });
@@ -279,9 +292,9 @@ export class Agent {
     this.sendFrame(snap);
   }
 
-  /** The latest recap of each live local Claude Code terminal, by address; any failure leaves a terminal out. */
-  private async lookupRecaps(): Promise<Map<string, Recap>> {
-    const found = new Map<string, Recap>();
+  /** The latest recap and report of each live local Claude Code terminal, by address; any failure leaves a terminal out. */
+  private async lookupRecaps(): Promise<Map<string, TranscriptFacts>> {
+    const found = new Map<string, TranscriptFacts>();
     const reader = this.deps.recap;
     if (!reader) return found;
     let claude: HcTerminalRecord[];
@@ -296,8 +309,8 @@ export class Agent {
       claude.map(async (r) => {
         try {
           const pid = await this.recapPid(r.address, reader);
-          const recap = pid === undefined ? undefined : await reader.read(pid);
-          if (recap) found.set(r.address, recap);
+          const facts = pid === undefined ? undefined : await reader.readAll(pid);
+          if (facts && (facts.recap || facts.report)) found.set(r.address, facts);
         } catch {
           // no recap for this terminal
         }

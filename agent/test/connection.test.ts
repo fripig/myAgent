@@ -8,6 +8,8 @@ import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import type { Attacher, AttachHandlers } from "../src/attach.ts";
 import type { StatusFrame } from "../../shared/protocol.ts";
 import { parseLaunchers, type LauncherSet } from "../src/launchers.ts";
+import type { ReportFound } from "../src/report.ts";
+import type { PostedStore } from "../src/post.ts";
 import type { RecapReader } from "../src/recap.ts";
 
 class FakeClock implements Clock {
@@ -572,22 +574,33 @@ test("a status event keeps the launcher of a tagged terminal", () => {
 // ---------- Claude Code recap in snapshots ----------
 
 /** A recap reader backed by a map from pid to recap, with the set of pids whose session file exists. */
-function fakeRecaps(byPid: Map<number, { recap: string; recapAt: number }>, sessions: Set<number> = new Set(byPid.keys())) {
+function fakeRecaps(
+  byPid: Map<number, { recap: string; recapAt: number }>,
+  sessions: Set<number> = new Set(byPid.keys()),
+  reports: Map<number, ReportFound> = new Map(),
+) {
   const calls = { read: [] as number[] };
   const reader: RecapReader = {
     read: async (pid) => (calls.read.push(pid), byPid.get(pid)),
-    hasSession: async (pid) => sessions.has(pid),
+    readAll: async (pid) => {
+      calls.read.push(pid);
+      const recap = byPid.get(pid);
+      const report = reports.get(pid);
+      return { ...(recap ? { recap } : {}), ...(report ? { report } : {}) };
+    },
+    hasSession: async (pid) => sessions.has(pid) || reports.has(pid),
   };
   return { reader, calls };
 }
 
-async function snapshotsWith(hc: Hc, recap: RecapReader, launchers?: LauncherSet) {
+async function snapshotsWith(hc: Hc, recap: RecapReader, launchers?: LauncherSet, posted?: PostedStore) {
   const clock = new FakeClock();
   const sockets: ReturnType<typeof openWs>[] = [];
   const agent = new Agent({
     config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
     hc,
     launchers,
+    posted,
     recap,
     connect: () => {
       const s = openWs();
@@ -759,6 +772,7 @@ test("a status change during the recap lookup is not overwritten by the snapshot
     hasSession: async () => true,
     // The lookup is slow: it finishes only when the test says so.
     read: () => new Promise((resolve) => (release = () => resolve({ recap: "R", recapAt: 1 }))),
+    readAll: () => new Promise((resolve) => (release = () => resolve({ recap: { recap: "R", recapAt: 1 } }))),
   };
   const agent = new Agent({
     config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
@@ -904,4 +918,114 @@ test("Status event keeps the directory", () => {
   assert.equal(frames.length, 1);
   assert.equal(frames[0]!.terminal.status, "working");
   assert.equal(frames[0]!.terminal.dir, "/Users/x/git/sideproject/myAgent");
+});
+
+// ---------- Session report in snapshots ----------
+
+const REPORT = {
+  id: "41c4077e-0bfa-4794-b191-424c06fb41b1",
+  at: 1797246177626,
+  issue: 12,
+  summary: "完成",
+  commits: [],
+  verification: [],
+  blockers: [],
+  decisions: [],
+  post: "review" as const,
+};
+
+test("Session report in snapshots: a Claude Code terminal carries its report or reportInvalid, a tagged launcher terminal never does", async () => {
+  const set = parseLaunchers({
+    launchers: [
+      { id: "claude", label: "Claude Code", argv: ["claude"] },
+      { id: "codex", label: "Codex", argv: ["codex"] },
+    ],
+  });
+  const t4w = { address: "t4w", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 1 };
+  const t5x = { address: "t5x", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 1 };
+  const t70 = { address: "t70", agent: null, cwd: "/a", state: "live", status: null, turn: 0 };
+  const pids: Record<string, number> = { t4w: 100, t5x: 200, t70: 300 };
+  const hc = {
+    ls: async () => [t4w, t5x, t70],
+    lsTagged: async (id: string) => (id === "codex" ? [t70] : []),
+    get: async (t: string) => ({ address: t, foreground: { pid: pids[t] }, labels: {} }),
+  } as unknown as Hc;
+  const reports = new Map<number, ReportFound>([
+    [100, { report: REPORT }],
+    [200, { invalid: 1797246177626 }],
+    [300, { report: REPORT }],
+  ]);
+  const { reader } = fakeRecaps(new Map(), new Set(), reports);
+  const { agent, snaps, sent } = await snapshotsWith(hc, reader, set);
+  agent.stop();
+  const byAddr = (a: string) => snaps()[0]!.terminals.find((t) => t.address === a)!;
+  assert.deepEqual(byAddr("t4w").report, REPORT);
+  assert.equal(byAddr("t4w").reportInvalid, undefined);
+  assert.equal(byAddr("t5x").reportInvalid, 1797246177626);
+  assert.equal(byAddr("t5x").report, undefined);
+  assert.equal(byAddr("t70").report, undefined);
+  assert.equal(byAddr("t70").reportInvalid, undefined);
+  assert.ok(onlySnapshots(sent), `no error frame: ${JSON.stringify(sent.map((f) => f.type))}`);
+});
+
+test("a new report alone makes the next periodic snapshot differ", async () => {
+  const hc = {
+    ls: async () => [{ address: "t4w", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 3 }],
+    get: async (t: string) => ({ address: t, foreground: { pid: 100 } }),
+  } as unknown as Hc;
+  const reports = new Map<number, ReportFound>();
+  const { reader } = fakeRecaps(new Map(), new Set([100]), reports);
+  const { agent, snaps, next } = await snapshotsWith(hc, reader);
+  assert.equal(snaps().length, 1);
+  assert.equal(snaps()[0]!.terminals[0]!.report, undefined);
+  reports.set(100, { report: REPORT });
+  await next();
+  agent.stop();
+  assert.equal(snaps().length, 2);
+  assert.deepEqual(snaps()[1]!.terminals[0]!.report, REPORT);
+});
+
+test("Status event keeps the report and reportInvalid", () => {
+  const frames: StatusFrame[] = [];
+  const clock = new FakeClock();
+  const tracker = new StatusTracker((f) => frames.push(f), () => {}, clock);
+  tracker.setSnapshot([
+    { address: "t4w", agent: "claude-code", state: "live", status: "done", report: REPORT },
+    { address: "t5x", agent: "claude-code", state: "live", status: "done", reportInvalid: 7 },
+  ]);
+  clock.advance(1000);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t4w", data: { status: { state: "working" } } } }));
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t5x", data: { status: { state: "working" } } } }));
+  assert.deepEqual(frames[0]!.terminal.report, REPORT);
+  assert.equal(frames[1]!.terminal.reportInvalid, 7);
+});
+
+test("toTerminal keeps report fields only when they are well formed", () => {
+  const tracker = new StatusTracker(() => {}, () => {});
+  const snap = tracker.setSnapshot([
+    { address: "a", agent: "claude-code", state: "live", report: REPORT, reportInvalid: 5 },
+    { address: "b", agent: "claude-code", state: "live", report: "x", reportInvalid: Number.NaN },
+    { address: "c", agent: "claude-code", state: "live", report: null, reportInvalid: "5" },
+  ]);
+  const t = (a: string) => snap.terminals.find((x) => x.address === a)!;
+  assert.deepEqual(t("a").report, REPORT);
+  assert.equal(t("a").reportInvalid, undefined, "a report wins over reportInvalid");
+  for (const a of ["b", "c"]) assert.ok(!("report" in t(a)) && !("reportInvalid" in t(a)), a);
+});
+
+test("a report recorded as posted carries the recorded postedUrl in snapshots", async () => {
+  const hc = {
+    ls: async () => [{ address: "t4w", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 3 }],
+    get: async (t: string) => ({ address: t, foreground: { pid: 100 } }),
+  } as unknown as Hc;
+  const recorded = new Map<string, string>();
+  const posted: PostedStore = { get: (id) => recorded.get(id), record: async (id, url) => void recorded.set(id, url) };
+  const { reader } = fakeRecaps(new Map(), new Set([100]), new Map([[100, { report: REPORT }]]));
+  const { agent, snaps, next } = await snapshotsWith(hc, reader, undefined, posted);
+  assert.equal(snaps()[0]!.terminals[0]!.report && (snaps()[0]!.terminals[0]!.report as { postedUrl?: string }).postedUrl, undefined);
+  await posted.record(REPORT.id, "https://github.com/fripig/myAgent/issues/12#issuecomment-1");
+  await next();
+  agent.stop();
+  assert.equal(snaps().length, 2);
+  assert.equal((snaps()[1]!.terminals[0]!.report as { postedUrl?: string }).postedUrl, "https://github.com/fripig/myAgent/issues/12#issuecomment-1");
 });

@@ -268,6 +268,24 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
   - 不在 login shell `PATH` 裡的程式（例如裝在 nvm 底下的 `gemini`），`argv` 第一個要寫絕對路徑，不然開了會馬上結束。這只適用於非 Claude 的 CLI。
 - **從 issue 開 session（▶）**：一律用 Claude Code，因為只有 Claude 能帶入讀 issue 的第一句 prompt。
 
+## 工作回報與接手（選用）
+
+Claude 在任務完成、卡住或需要你決定時，可以在最後一則訊息寫一份固定格式的回報。回報會顯示在 session 列上，彙整到「待處理回報」，也會成為 issue 留言，下一個接手的 session 開工時就會讀到。回報的約定寫在 repo 的 skill `skills/csr-report/`，要在**每台跑 Claude Code 的電腦**上安裝：
+
+```sh
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/csr-report" ~/.claude/skills/csr-report   # 在 repo 根目錄執行；不想用連結就改成 cp -R
+```
+
+- **回報怎麼進 issue**：
+  - 沒有數字結論的回報，Claude 會自己用 `gh`／`glab` 貼留言，列上顯示「已貼」。
+  - 有數字、量測或統計的回報，列上顯示「待確認」，等你看過後在面板按「貼到 issue」，由 agent 代貼。
+  - 沒有對應 issue 的回報只顯示在網頁上，顯示「未貼」。
+- **待決定事項**：面板上每個選項都是一顆按鈕，按下就把 `<問題> → <選項>` 送進那個 session。
+- **接手**：面板的「接手」會用同一張 issue 開新 session，可以選別台電腦。新 session 開工時會先讀 issue 的留言。回報還沒貼到 issue 時，面板會提醒你下一手看不到這份回報。
+- agent 代貼過的回報 id 記在 `~/.config/claude-session-remote/posted-reports.json`，agent 重啟也不會重複貼。
+- 沒裝這個 skill 也能照常使用，只是 session 列上不會出現回報。
+
 ## 手機通知（選用）
 
 session 進入「需要輸入」並維持 30 秒時，網頁可以推播通知到手機或電腦。30 秒內回答掉的不會推。通知只寫 session 名稱與主機，不含授權內容或畫面文字。

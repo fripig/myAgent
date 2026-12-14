@@ -10,6 +10,7 @@ import type { TermWatcher } from "./watch.ts";
 import { listSpectra, readSpectraDoc, SpectraFailure } from "./spectra.ts";
 import { IssuesFailure, isAllowedIssue, issuePrompt, listIssues, providerOf, type FileReader, type Tool } from "./issues.ts";
 import { parseLaunchers, taggedIds, type Launcher, type LauncherSet } from "./launchers.ts";
+import { postReport, type ReportDeps } from "./post.ts";
 
 /** What `issues`, `spectra` and `spectra-doc` need: the git/gh/glab runner and, for tests, a file reader for CLAUDE.md. */
 export interface IssueDeps {
@@ -169,11 +170,13 @@ export async function handleCmd(
   issues?: IssueDeps,
   launchers: LauncherSet = BUILTIN_LAUNCHERS,
   dirs?: DirCheck,
+  reports?: ReportDeps,
 ): Promise<ResultFrame | null> {
   if (typeof cmd.id !== "string") return null;
   if (!(ACTIONS as readonly string[]).includes(cmd.action)) return fail(cmd, "action_not_allowed");
   if ((cmd.action === "watch" || cmd.action === "unwatch" || cmd.action === "mouse") && !watcher) return fail(cmd, "action_not_allowed");
   if ((cmd.action === "issues" || cmd.action === "spectra" || cmd.action === "spectra-doc") && !issues) return fail(cmd, "action_not_allowed");
+  if (cmd.action === "post-report" && (!issues || !reports)) return fail(cmd, "action_not_allowed");
 
   try {
     if (cmd.action === "list") {
@@ -249,6 +252,11 @@ export async function handleCmd(
         const dir = siblingDir(await hc.get(target));
         if (!dir) return fail(cmd, "issues_failed", "no working directory for target");
         return ok(cmd, await listIssues(dir, issues!.tool, issues!.read));
+      }
+      case "post-report": {
+        const rec = await hc.get(target);
+        const outcome = await postReport(rec, siblingDir(rec), cmd.text, issues!.tool, reports!);
+        return "url" in outcome ? ok(cmd, { url: outcome.url }) : fail(cmd, outcome.error, outcome.detail);
       }
       case "spectra":
       case "spectra-doc": {

@@ -87,6 +87,10 @@
           <h2>需要輸入 <span id="needs-count" class="count"></span></h2>
           <ul id="needs-list" class="rows"></ul>
         </div>
+        <div id="reports" class="needs reports" hidden>
+          <h2>待處理回報 <span id="reports-count" class="count"></span></h2>
+          <ul id="reports-list" class="rows"></ul>
+        </div>
         <div id="groups"></div>
         <p id="no-match" class="empty" hidden>沒有符合條件的 session</p>
         <p id="empty" class="empty">等待主機回報…</p>
@@ -112,6 +116,25 @@
         <p id="p-offline" class="offline-note" hidden>這台主機目前離線，無法操作。</p>
         <p id="p-msg" class="status-msg" hidden></p>
         <div id="p-recap" hidden></div>
+        <div id="p-report" hidden></div>
+        <div id="p-report-actions" class="report-actions" hidden>
+          <div class="report-buttons">
+            <button id="post-report" type="button" class="report-action">貼到 issue</button>
+            <span id="handoff-reminder" class="report-reminder" hidden>這份回報還沒貼到 issue，下一手看不到。</span>
+            <button id="handoff-open" type="button" class="report-action">接手</button>
+          </div>
+          <div id="post-status" role="status" hidden></div>
+          <form id="handoff" class="create-form handoff" hidden>
+            <strong id="handoff-title"></strong>
+            <label>主機 <select id="handoff-host"></select></label>
+            <label id="handoff-cwd-wrap" hidden>目錄 <input id="handoff-cwd" type="text" maxlength="1024" aria-label="接手 session 的目錄" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+            <div class="create-actions">
+              <button id="handoff-cancel" type="button" class="link">取消</button>
+              <button id="handoff-start" type="submit" class="primary">開始</button>
+            </div>
+            <p id="handoff-status" class="create-status" role="status" hidden></p>
+          </form>
+        </div>
         <section id="answer" class="answer" aria-label="回答" hidden>
           <p id="answer-q" class="answer-q"></p>
           <div id="answer-options" class="answer-options" role="group" aria-label="選項"></div>

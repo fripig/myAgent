@@ -1,6 +1,6 @@
 // Dashboard state, kept free of the DOM so it can be tested with `node --test`.
 
-import { needsInput, terminalLabel, type Frame, type LauncherInfo, type ResultFrame, type MouseEvent, type TermFrame, type Terminal } from "../../../shared/protocol.ts";
+import { needsInput, REPORT_POSTS, terminalLabel, type Frame, type LauncherInfo, type ResultFrame, type MouseEvent, type SessionReport, type TermFrame, type Terminal } from "../../../shared/protocol.ts";
 
 export interface HostState {
   online: boolean;
@@ -57,6 +57,10 @@ export interface Row {
   recap?: string;
   /** When `recap` was written, epoch ms. */
   recapAt?: number;
+  /** Latest session report, as the host agent sent it (lists always arrays). */
+  report?: SessionReport;
+  /** When the latest report block failed the format check, epoch ms (then no `report`). */
+  reportInvalid?: number;
   /** Label of the launcher that started a tagged (non-Claude) session. */
   launcherLabel?: string;
   online: boolean;
@@ -168,8 +172,32 @@ function rowOrder(by: SortBy): (a: Row, b: Row) => number {
   return byLabel;
 }
 
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/** A terminal's `report` when it has the agent's core shape (lists defaulted to empty), else undefined. */
+function asReport(v: unknown): SessionReport | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const r = v as Record<string, unknown>;
+  if (typeof r.id !== "string" || typeof r.summary !== "string" || typeof r.at !== "number" || !(REPORT_POSTS as readonly unknown[]).includes(r.post)) return undefined;
+  const out: SessionReport = {
+    id: r.id,
+    at: r.at,
+    issue: typeof r.issue === "number" ? r.issue : null,
+    summary: r.summary,
+    commits: list(r.commits),
+    verification: list(r.verification),
+    blockers: list(r.blockers),
+    decisions: list(r.decisions),
+    post: r.post as SessionReport["post"],
+  };
+  if (typeof r.url === "string") out.url = r.url;
+  // `""` means the agent posted it but the CLI printed no URL: still posted.
+  if (typeof r.postedUrl === "string") out.postedUrl = r.postedUrl;
+  return out;
+}
+
 /** Every listed terminal (Claude Code or tagged) as a row, unfiltered. */
-function allRows(m: Model): Row[] {
+export function allRows(m: Model): Row[] {
   const rows: Row[] = [];
   for (const [host, h] of m.hosts) {
     for (const t of h.terminals.values()) {
@@ -190,6 +218,9 @@ function allRows(m: Model): Row[] {
         row.recap = t.recap;
         if (typeof t.recapAt === "number" && Number.isFinite(t.recapAt)) row.recapAt = t.recapAt;
       }
+      const report = asReport(t.report);
+      if (report) row.report = report;
+      else if (typeof t.reportInvalid === "number" && Number.isFinite(t.reportInvalid)) row.reportInvalid = t.reportInvalid;
       if (t.launcher) row.launcherLabel = h.launchers.find((l) => l.id === t.launcher)?.label ?? t.launcher;
       rows.push(row);
     }

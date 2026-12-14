@@ -9,6 +9,7 @@ import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
 import { parseLaunchers, type LauncherSet } from "./launchers.ts";
 import { createRecapReader } from "./recap.ts";
+import { createPostedStore } from "./post.ts";
 import { nodeDirs } from "./allowlist.ts";
 import { AGENT_VERSION, startupLine } from "./version.ts";
 
@@ -71,6 +72,7 @@ const agent = new Agent({
   issues: { tool: createTool(execProcessRunner()) },
   launchers,
   recap: createRecapReader(homedir()),
+  posted: createPostedStore(join(homedir(), ".config", "claude-session-remote", "posted-reports.json"), (msg) => console.log(`${new Date().toISOString()} ${msg}`)),
   dirs: nodeDirs(homedir()),
 });
 agent.start();

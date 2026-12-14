@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleCmd } from "../src/allowlist.ts";
+import { handleCmd, type IssueDeps } from "../src/allowlist.ts";
 import type { Hc, HcTerminalRecord } from "../src/hc.ts";
 import { HcFailure } from "../src/hc.ts";
 import type { CmdFrame, SpectraData } from "../../shared/protocol.ts";
@@ -887,4 +887,34 @@ test("Issue with a Claude launcher that has arguments keeps them and the prompt"
   const r = await s.run({ issue: 12, launcher: "claude-opus", text: "#12 x" }, deps);
   assert.equal(r?.ok, true);
   assert.deepEqual(s.created.map((c) => [c.launcher, c.argv, c.name, c.prompt]), [["claude-opus", ["claude", "--model", "opus"], "#12 x", GITHUB_PROMPT_12]]);
+});
+
+// ---------- post-report ----------
+
+/** Report deps whose reader finds no report, and a tool that records whether anything ran. */
+function postDeps() {
+  const started: string[][] = [];
+  const tool: IssueDeps["tool"] = async (program, args) => (started.push([program, ...args]), { stdout: "", stderr: "", code: 0, timedOut: false, overflow: false });
+  const reports = {
+    reader: { read: async () => undefined, readAll: async () => ({}), hasSession: async () => true },
+    posted: { get: () => undefined, record: async () => {} },
+  };
+  return { issues: { tool }, reports, started };
+}
+
+test("Action allowlist: Post-report allowed for a live local Claude Code target", async () => {
+  const { hc } = fakeHc();
+  const { issues, reports } = postDeps();
+  const r = await handleCmd(cmd({ action: "post-report", target: "t4x", text: "41c4077e-0bfa-4794-b191-424c06fb41b1" }), hc, undefined, issues, undefined, undefined, reports);
+  assert.notEqual(r && !r.ok && r.error, "action_not_allowed");
+  assert.equal(r && !r.ok && r.error, "report_changed");
+});
+
+test("Target restricted to live local Claude Code terminals: Post-report for a shell refused", async () => {
+  const { hc, calls } = fakeHc();
+  const { issues, reports, started } = postDeps();
+  const r = await handleCmd(cmd({ action: "post-report", target: "t2", text: "41c4077e-0bfa-4794-b191-424c06fb41b1" }), hc, undefined, issues, undefined, undefined, reports);
+  assert.equal(r && !r.ok && r.error, "target_not_allowed");
+  assert.deepEqual(calls, ["ls"]);
+  assert.deepEqual(started, []);
 });

@@ -10,12 +10,36 @@ import {
   type IssuesData,
   type MouseEvent,
   type ResultFrame,
+  type SessionReport,
   type SpectraChange,
   type SpectraData,
   type SpectraGroup,
   type TermFrame,
 } from "../../../shared/protocol.ts";
 import { createScreen, type Screen } from "./screen.ts";
+import {
+  ANSWERED_KEY,
+  HANDOFF_REMINDER,
+  addAnswered,
+  canHandOff,
+  handoffCanStart,
+  handoffChoice,
+  handoffFrame,
+  handoffNeedsCwd,
+  handoffPrefill,
+  handoffReminder,
+  decisionFrame,
+  parseAnswered,
+  postButton,
+  postPending,
+  postReportFrame,
+  postResult,
+  reportInbox,
+  reportPanelNode,
+  reportRowNode,
+  type InboxEntry,
+  type PostState,
+} from "./report.ts";
 import { createPushControl } from "./push.ts";
 import { sessionFromQuery, type OpenSessionMessage } from "./notify.ts";
 import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueStartParams, issuesHeader, sessionsForIssue } from "./issues.ts";
@@ -275,6 +299,8 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   sub.textContent = [showHost ? r.host : "", r.launcherLabel ?? "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
   b.append(top, sub);
   if (r.recap) b.append(recapBlock("recap", r));
+  const report = reportRowNode(document, r, Date.now());
+  if (report) b.append(report);
   b.onclick = () => select(r.host, r.address);
   li.append(b);
   return li;
@@ -367,6 +393,12 @@ function render() {
   $("needs-count").textContent = String(v.needsInput.length);
   $("needs-list").replaceChildren(...v.needsInput.map((r) => rowButton(r, true)));
 
+  const inbox = reportInbox(model, new Set(answeredReports));
+  const reports = $("reports");
+  reports.hidden = inbox.length === 0;
+  $("reports-count").textContent = String(inbox.length);
+  $("reports-list").replaceChildren(...inbox.map(inboxEntry));
+
   const showHost = opts.groupBy !== "host";
   $("groups").replaceChildren(
     ...v.groups.map((g) => {
@@ -456,11 +488,250 @@ function renderPanel() {
   const recap = $("p-recap");
   recap.hidden = !r?.recap;
   recap.replaceChildren(...(r?.recap ? [recapBlock("panel-recap", r)] : []));
+  renderReport(r, online);
   $("p-offline").hidden = online;
   for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open, #spectra-open")) {
     el.disabled = !online;
   }
   renderAnswer();
+}
+
+// ---------- session report ----------
+
+/** Report ids whose decision this browser answered ("Report inbox"), oldest first. */
+let answeredReports: string[] = parseAnswered(readStored(ANSWERED_KEY));
+/** Report ids with a decision answer in flight: their option buttons stay disabled. */
+const answeringReports = new Set<string>();
+/** What the panel's report was built from, so a frame that changes nothing keeps its buttons. */
+let reportShown = "";
+
+function markAnswered(id: string) {
+  answeredReports = addAnswered(answeredReports, id);
+  try {
+    localStorage.setItem(ANSWERED_KEY, JSON.stringify(answeredReports));
+  } catch {
+    // storage unavailable or full: the answer still counts until the page closes
+  }
+}
+
+/** One 待處理回報 entry: host, label and the report line; tapping it selects the session. */
+function inboxEntry(e: InboxEntry): HTMLLIElement {
+  const li = document.createElement("li");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "row";
+  if (selected && selected.host === e.host && selected.address === e.address) b.setAttribute("aria-current", "true");
+  const top = document.createElement("div");
+  top.className = "top";
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = e.label;
+  top.append(label);
+  const sub = document.createElement("div");
+  sub.className = "sub";
+  sub.textContent = e.host;
+  b.append(top, sub);
+  const line = reportRowNode(document, { report: e.report }, Date.now());
+  if (line) b.append(line);
+  b.onclick = () => select(e.host, e.address);
+  li.append(b);
+  const state = postStates.get(e.report.id);
+  const post = postButton(e.report, state);
+  if (post.shown || state) {
+    const actions = document.createElement("div");
+    actions.className = "inbox-actions";
+    if (post.shown) {
+      const p = document.createElement("button");
+      p.type = "button";
+      p.className = "report-action";
+      p.textContent = "貼到 issue";
+      p.disabled = post.disabled || !(model.hosts.get(e.host)?.online && ws?.readyState === WebSocket.OPEN);
+      p.onclick = () => void postReport(e.host, e.address, e.report);
+      actions.append(p);
+    }
+    if (state) actions.append(postStatusNode(state));
+    li.append(actions);
+  }
+  return li;
+}
+
+/** 「貼到 issue」 outcomes by report id, so the panel and the inbox entry show the same one. */
+const postStates = new Map<string, PostState>();
+
+/** The outcome line: 貼出中…, the error, or 已貼到 issue with the comment as a link. */
+function postStatusNode(s: PostState): HTMLElement {
+  const p = document.createElement("p");
+  p.className = "report-status";
+  p.dataset.kind = s.kind;
+  p.textContent = s.text;
+  if (s.url) {
+    const a = document.createElement("a");
+    a.href = s.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = s.url;
+    p.append(" ", a);
+  }
+  return p;
+}
+
+/** Send `post-report` for the report; its button stays disabled until the result (or the timeout). */
+async function postReport(host: string, address: string, rep: SessionReport) {
+  if (postStates.get(rep.id)?.busy) return;
+  postStates.set(rep.id, postPending());
+  render();
+  const f = postReportFrame(host, address, rep);
+  // The agent finds the repository and runs gh/glab, as for the issue list.
+  const r = await cmd(f.host, f.action, { target: f.target, text: f.text }, LIMITS.issuesResultTimeoutMs);
+  postStates.set(rep.id, postResult(r));
+  render();
+}
+
+function renderReport(r: Row | undefined, online: boolean) {
+  const box = $("p-report");
+  const now = Date.now();
+  const key = r && (r.report || r.reportInvalid !== undefined) ? JSON.stringify([r.host, r.address, r.report, r.reportInvalid, reportRowNode(document, r, now)?.textContent]) : "";
+  if (key !== reportShown) {
+    reportShown = key;
+    const node = r ? reportPanelNode(document, r, now, { onOption: (q, o) => void answerDecision(q, o) }) : null;
+    box.replaceChildren(...(node ? [node] : []));
+  }
+  box.hidden = key === "";
+  const busy = r?.report ? answeringReports.has(r.report.id) : false;
+  for (const b of box.querySelectorAll<HTMLButtonElement>(".report-option")) b.disabled = !online || busy;
+  renderReportActions(r, online);
+}
+
+/** 「貼到 issue」 and its outcome under the panel's report. */
+function renderReportActions(r: Row | undefined, online: boolean) {
+  const rep = r?.report;
+  const state = rep ? postStates.get(rep.id) : undefined;
+  const post = rep ? postButton(rep, state) : { shown: false, disabled: false };
+  const button = $<HTMLButtonElement>("post-report");
+  button.hidden = !post.shown;
+  button.disabled = post.disabled || !online;
+  button.onclick = () => r && rep && void postReport(r.host, r.address, rep);
+  const status = $("post-status");
+  status.hidden = !state;
+  status.replaceChildren(...(state ? [postStatusNode(state)] : []));
+  const handOff = Boolean(rep && canHandOff(rep));
+  $("handoff-open").hidden = !handOff;
+  $<HTMLButtonElement>("handoff-open").disabled = !online;
+  if (!handOff || !r || !handoff || handoff.host !== r.host || handoff.address !== r.address) handoff = null;
+  const reminder = $("handoff-reminder");
+  reminder.textContent = HANDOFF_REMINDER;
+  reminder.hidden = !(handoff && rep && handoffReminder(rep));
+  syncHandoff(r);
+  $("p-report-actions").hidden = !post.shown && !state && !handOff;
+}
+
+// ---------- hand-off ("Hand off a report's issue") ----------
+
+interface HandoffState {
+  host: string;
+  address: string;
+  /** Host 開始 creates on; undefined until the select picks one (the terminal's host when online). */
+  chosen?: string;
+  /** Whether the 目錄 field was shown at the last render: it is prefilled each time it appears. */
+  cwdShown: boolean;
+  busy: boolean;
+  error?: string;
+}
+
+/** The open 「接手」 form, for the selected session only. */
+let handoff: HandoffState | null = null;
+
+/** Keep the form in step with the online hosts and the chosen host; gate 開始. */
+function syncHandoff(r: Row | undefined) {
+  const form = $("handoff");
+  const h = handoff;
+  form.hidden = !h || !r;
+  if (!h || !r) return;
+  const issue = r.report?.issue;
+  $("handoff-title").textContent = issue != null ? `接手 #${issue}` : "接手";
+  const { hosts, preselect } = handoffChoice(model, r.host);
+  if (h.chosen === undefined || !hosts.includes(h.chosen)) h.chosen = preselect;
+  const select = $<HTMLSelectElement>("handoff-host");
+  if ([...select.options].map((o) => o.value).join("\n") !== hosts.join("\n")) select.replaceChildren(...hosts.map((x) => new Option(x, x)));
+  select.value = h.chosen ?? "";
+  const input = $<HTMLInputElement>("handoff-cwd");
+  const needed = h.chosen !== undefined && handoffNeedsCwd(r, h.chosen);
+  if (needed && !h.cwdShown) input.value = handoffPrefill(r);
+  h.cwdShown = needed;
+  $("handoff-cwd-wrap").hidden = !needed;
+  const connected = ws?.readyState === WebSocket.OPEN;
+  $<HTMLButtonElement>("handoff-start").disabled = h.busy || !handoffCanStart(model, r, h.chosen, input.value, connected);
+  const status = $("handoff-status");
+  const msg: [string, string] | null = h.busy ? ["pending", "建立中…"] : h.error ? ["error", h.error] : null;
+  status.hidden = msg === null;
+  status.dataset.kind = msg?.[0] ?? "";
+  status.textContent = msg?.[1] ?? "";
+}
+
+/** 開始: `create` `#<issue> 接手` on the chosen host; on success select the new session there. */
+async function startHandoff() {
+  const h = handoff;
+  const r = currentRow();
+  const issue = r?.report?.issue;
+  if (!h || h.busy || !r || issue == null || h.chosen === undefined) return;
+  const f = handoffFrame(r, h.chosen, $<HTMLInputElement>("handoff-cwd").value, issue);
+  if (!f) return;
+  h.busy = true;
+  h.error = undefined;
+  render();
+  const { type: _type, host, action, ...params } = f;
+  const res = await cmd(host, action, params);
+  if (handoff !== h) return;
+  h.busy = false;
+  const next = afterCreate(res);
+  if (next.select) {
+    handoff = null;
+    showListFeedback(createFeedback(res));
+    select(host, next.select);
+    return;
+  }
+  h.error = createFeedback(res).text;
+  render();
+}
+
+function wireHandoff() {
+  $("handoff-open").onclick = () => {
+    if (!selected) return;
+    handoff = handoff ?? { host: selected.host, address: selected.address, cwdShown: false, busy: false };
+    render();
+  };
+  $("handoff-cancel").onclick = () => {
+    handoff = null;
+    render();
+  };
+  $("handoff-host").onchange = () => {
+    if (!handoff) return;
+    handoff.chosen = $<HTMLSelectElement>("handoff-host").value;
+    render();
+  };
+  $("handoff-cwd").oninput = () => {
+    if (handoff) render();
+  };
+  $("handoff").onsubmit = (e) => {
+    e.preventDefault();
+    void startHandoff();
+  };
+}
+
+/** Send `<question> → <option>` to the selected session; on `ok: true` its report counts as answered. */
+async function answerDecision(question: string, option: string) {
+  const r = currentRow();
+  const id = r?.report?.id;
+  if (!r || !id || answeringReports.has(id)) return;
+  answeringReports.add(id);
+  render();
+  try {
+    const { text } = decisionFrame(r.host, r.address, question, option);
+    if (await runSteps("send", [{ text }], option)) markAnswered(id);
+  } finally {
+    answeringReports.delete(id);
+    render();
+  }
 }
 
 // ---------- answer card ("Answer card for numbered choices") ----------
@@ -867,6 +1138,7 @@ function openRequested() {
 
 function select(host: string, address: string) {
   issueView = null;
+  handoff = null;
   spectraView = null;
   selected = { host, address };
   watchRetry = null;
@@ -1752,6 +2024,7 @@ function wire() {
   wireListControls();
   wireCreateAndClose();
   wireIssues();
+  wireHandoff();
   wireSpectra();
   $("back").onclick = () => {
     selected = null;

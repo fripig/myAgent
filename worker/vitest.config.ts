@@ -24,6 +24,7 @@ const NODE_TESTS = [
   "test/spectra.test.ts",
   "test/push-sw.test.ts",
   "test/recap.test.ts",
+  "test/report.test.ts",
 ];
 const PUSH_DISABLED = "test/push-disabled.test.ts";
 const PUSH_BADKEY = "test/push-badkey.test.ts";

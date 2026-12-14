@@ -1,6 +1,6 @@
 // Turning herdr-core records into protocol `Terminal`s.
 
-import type { Terminal } from "../../shared/protocol.ts";
+import type { SessionReport, Terminal } from "../../shared/protocol.ts";
 import type { HcTerminalRecord } from "./hc.ts";
 
 /** A terminal on this computer: herdr-core prints remote ones as `<machine>/<address>`. */
@@ -42,6 +42,9 @@ export function toTerminal(r: HcTerminalRecord): Terminal {
     t.recap = recap;
     t.recapAt = r.recapAt;
   }
+  // The report was built and checked by the agent itself (report.ts); only its presence is checked here.
+  if (typeof r.report === "object" && r.report !== null && !Array.isArray(r.report)) t.report = r.report as SessionReport;
+  else if (typeof r.reportInvalid === "number" && Number.isFinite(r.reportInvalid)) t.reportInvalid = r.reportInvalid;
   const dir = str(r.dir);
   if (dir) t.dir = dir;
   applyStatus(t, r.status);
