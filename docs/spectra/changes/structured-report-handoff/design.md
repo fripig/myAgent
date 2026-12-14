@@ -27,7 +27,7 @@ The block is produced by Claude following `skills/csr-report/SKILL.md`. Alternat
 
 ### Report read from the transcript beside the recap
 
-A new reader in agent/src/report.ts reuses the recap lookup (pid → session id → transcript path) and the same bounded backwards scan, matching assistant lines that hold a `csr-report` fence. The two readers share the transcript-path cache by extracting the lookup from agent/src/recap.ts into a helper both call; scanning is done once per changed transcript for both markers so a snapshot does not read the tail twice.
+A new reader in agent/src/report.ts reuses the recap lookup (pid → session id → transcript path) and the same bounded backwards scan, matching assistant lines that hold a `csr-report` fence. The lookup and the scan stay in agent/src/recap.ts, which now runs a list of line parsers (`PARSERS`: the recap parser and report.ts's `parseReportLine`) over the transcript tail and exposes both results through `readAll()`; `read()` keeps returning only the recap. So the transcript-path cache is shared and a changed transcript is scanned once for both markers, and a snapshot does not read the tail twice. Extracting the lookup into a separate helper was considered and not needed once one scan served both readers.
 
 ### Report id is the transcript line uuid
 

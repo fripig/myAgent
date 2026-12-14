@@ -84,6 +84,8 @@ test("Example: posting label", () => {
     ["review", undefined, "待確認"],
     ["review", "https://github.com/o/r/issues/12#issuecomment-2", "已貼"],
     ["none", undefined, "未貼"],
+    ["posted", undefined, "已貼"],
+    ["review", "", "已貼"],
   ];
   for (const [post, postedUrl, label] of rows) {
     const r = report({ post });

@@ -2,7 +2,7 @@
 
 ### Requirement: Session report on rows and the panel
 
-When a listed terminal carries `report`, its session row SHALL show one more line holding a posting label — `已貼` when `report.postedUrl` is set, `待確認` when `post` is `review` without `postedUrl`, `未貼` when `post` is `none` — followed by `summary` clamped to two visual lines and the age of `report.at` computed as for recaps. The session panel SHALL show the whole report: `#<issue>` (when not `null`), summary, and the commits, verification, blockers and decisions lists when non-empty, plus a link to `postedUrl` opening in a new tab with `rel="noopener"` when it starts with `https://`. When a terminal carries `reportInvalid` instead, its row and panel SHALL show `回報格式錯誤` with that age. Every report string SHALL be inserted as text, never parsed as HTML. The report SHALL NOT change the row's label, status, grouping, sorting or filtering.
+When a listed terminal carries `report`, its session row SHALL show one more line holding a posting label — `已貼` when `report.postedUrl` is set (an empty string included, which means the agent posted it but the CLI printed no URL) or `post` is `posted`, `待確認` when `post` is `review` without `postedUrl`, `未貼` when `post` is `none` — followed by `summary` clamped to two visual lines and the age of `report.at` computed as for recaps. The session panel SHALL show the whole report: `#<issue>` (when not `null`), summary, and the commits, verification, blockers and decisions lists when non-empty, plus a link to `postedUrl` opening in a new tab with `rel="noopener"` when it starts with `https://`. When a terminal carries `reportInvalid` instead, its row and panel SHALL show `回報格式錯誤` with that age. Every report string SHALL be inserted as text, never parsed as HTML. The report SHALL NOT change the row's label, status, grouping, sorting or filtering.
 
 #### Scenario: Review report on the row
 
@@ -21,6 +21,8 @@ When a listed terminal carries `report`, its session row SHALL show one more lin
 | `posted` | `https://github.com/o/r/issues/12#issuecomment-1` | `已貼` |
 | `review` | — | `待確認` |
 | `review` | `https://…` (posted from the dashboard) | `已貼` |
+| `posted` | — (its `url` was not https, so the agent dropped it) | `已貼` |
+| `review` | `""` (the agent posted it; the CLI printed no URL) | `已貼` |
 | `none` | — | `未貼` |
 
 ### Requirement: Report inbox
