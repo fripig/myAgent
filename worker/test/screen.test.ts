@@ -229,6 +229,84 @@ test("Tall screen stays reachable: bottom detection keeps the screen pinned", ()
   assert.equal(atBottom({ scrollTop: 0, scrollHeight: 300, clientHeight: 560 }), true, "fits: always at the bottom");
 });
 
+// ---------- followed position ----------
+
+import { FOLLOW_GAP_ROWS, followedRow } from "../src/dashboard/model.ts";
+
+/** `count` screen rows, non-blank exactly on the given 1-based inclusive ranges. */
+function screenRows(count: number, ...filled: [number, number][]): string[] {
+  const rows = Array.from({ length: count }, () => "");
+  for (const [from, to] of filled) for (let r = from; r <= to; r++) rows[r - 1] = `row ${r}`;
+  return rows;
+}
+
+test("followed position example table (1-based rows; result is the 0-based anchor or null for the bottom)", () => {
+  // Every 5th row blank: single blank rows between paragraphs.
+  const paragraphs = screenRows(120, [1, 120]).map((r, i) => ((i + 1) % 5 === 0 ? "" : r));
+  const cases: { rows: string[]; view: number; want: number | null; note: string }[] = [
+    { rows: screenRows(120, [2, 51], [116, 120]), view: 40, want: 50, note: "anchor 51 is out of view at the bottom: top row 12" },
+    { rows: screenRows(120, [2, 51], [116, 120]), view: 80, want: null, note: "anchor 51 is in view at the bottom (rows 41–120)" },
+    { rows: paragraphs, view: 40, want: null, note: "no run of 4 blank rows" },
+    { rows: screenRows(120, [2, 60], [64, 120]), view: 40, want: null, note: "the blank run 61–63 is only 3 rows" },
+    { rows: screenRows(120, [116, 120]), view: 40, want: null, note: "no non-blank row above the blank run" },
+    { rows: screenRows(120, [2, 30], [35, 51], [116, 120]), view: 40, want: 50, note: "the lowest run (52–115) decides" },
+    { rows: screenRows(41, [2, 10], [39, 41]), view: 50, want: null, note: "the whole screen fits" },
+  ];
+  for (const c of cases) assert.equal(followedRow(c.rows, c.view), c.want, c.note);
+});
+
+test("followed position boundaries", () => {
+  assert.equal(FOLLOW_GAP_ROWS, 4);
+  // A blank run of exactly 4 rows (61–64) qualifies; anchor 60 is out of view (bottom shows 81–120).
+  assert.equal(followedRow(screenRows(120, [2, 60], [65, 120]), 40), 59);
+  // Anchor 81 is the first row in view at the bottom (rows 81–120): bottom.
+  assert.equal(followedRow(screenRows(120, [2, 81], [116, 120]), 40), null);
+  // Anchor 80 is one row above the bottom view: shown as the last row in view.
+  assert.equal(followedRow(screenRows(120, [2, 80], [116, 120]), 40), 79);
+  // Following new output: the anchor moves from 51 to 60.
+  assert.equal(followedRow(screenRows(120, [2, 60], [116, 120]), 40), 59);
+  // Rows of spaces count as blank (visibleRows trims trailing spaces, but be safe).
+  const spaced = screenRows(120, [2, 51], [116, 120]).map((r) => (r === "" ? "   " : r));
+  assert.equal(followedRow(spaced, 40), 50);
+  // No usable view height (hidden panel): bottom.
+  assert.equal(followedRow(screenRows(120, [2, 51], [116, 120]), 0), null);
+  assert.equal(followedRow([], 40), null);
+});
+
+test("Short conversation in a tall screen stays in view: t54's screen (issue #5)", () => {
+  // `hc read t54` on macbook2, 2026-12-14: 200×120, conversation in rows 2–51, input box in 116–120.
+  const text = readFileSync(new URL("./fixtures/screen-short-conversation.txt", import.meta.url), "utf8");
+  const rows = text.replace(/\n$/, "").split("\n");
+  assert.equal(rows.length, 120);
+  assert.equal(followedRow(rows, 40), 50, "rows 12–51 in view (1-based)");
+  assert.equal(followedRow(rows, 80), null, "row 51 is in view at the bottom");
+});
+
+import { followScrollTop, stillFollowing } from "../src/dashboard/model.ts";
+
+test("followed position as the screen area's scrollTop", () => {
+  // 120 rows of 14 px, cells start 12 px into the area's content, area shows 560 px (40 rows).
+  const m = { cellsTop: 12, cellHeight: 14, clientHeight: 560, scrollHeight: 12 + 120 * 14 + 12 };
+  // Anchor row 50 (0-based) as the last row in view: its bottom edge 12 + 51 × 14 = 726, minus 560.
+  assert.equal(followScrollTop(50, m), 166);
+  // Bottom: scrollHeight − clientHeight = 1704 − 560.
+  assert.equal(followScrollTop(null, m), 1144);
+  // An anchor near the top clamps to 0.
+  assert.equal(followScrollTop(10, m), 0);
+  // No usable cell or area height (hidden panel): the bottom, as before this change.
+  assert.equal(followScrollTop(50, { ...m, cellHeight: 0 }), 1144);
+  assert.equal(followScrollTop(50, { ...m, clientHeight: 0 }), 1704);
+});
+
+test("Owner scrolled away: following continues only at the followed position or the bottom", () => {
+  const area = (scrollTop: number) => ({ scrollTop, scrollHeight: 1704, clientHeight: 560 });
+  assert.equal(stillFollowing(area(166), 166), true, "at the followed position");
+  assert.equal(stillFollowing(area(190), 166), true, "within the 40 px slack");
+  assert.equal(stillFollowing(area(100), 166), false, "scrolled up away");
+  assert.equal(stillFollowing(area(600), 166), false, "scrolled down, not yet at the bottom");
+  assert.equal(stillFollowing(area(1144), 166), true, "back at the bottom resumes following");
+});
+
 // ---------- verify/review follow-ups ----------
 
 import { mouseAllowed, releaseCell, serializeScreenFont, stepEvents, wheelInput } from "../src/dashboard/model.ts";

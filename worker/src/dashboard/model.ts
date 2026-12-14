@@ -719,6 +719,52 @@ export function atBottom(el: { scrollTop: number; scrollHeight: number; clientHe
   return el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK_PX;
 }
 
+/** Consecutive blank rows that separate a short conversation from the input box below it. */
+export const FOLLOW_GAP_ROWS = 4;
+
+/**
+ * Where the screen area follows a tall screen ("Live screen while a session is open"): the 0-based
+ * row to show as the last row in view, or null for the bottom. The anchor is the last non-blank row
+ * above the lowest run of at least FOLLOW_GAP_ROWS blank rows that sits above the last non-blank
+ * row; it is used only when scrolling to the bottom would hide it.
+ */
+export function followedRow(rows: readonly string[], viewRows: number): number | null {
+  if (viewRows <= 0 || viewRows >= rows.length) return null;
+  const blank = (i: number) => rows[i]!.trim() === "";
+  let i = rows.length - 1;
+  while (i >= 0 && blank(i)) i--; // the last non-blank row
+  // Walk up through the bottom block and each blank run until a run is long enough.
+  while (i >= 0) {
+    while (i >= 0 && !blank(i)) i--;
+    const runEnd = i;
+    while (i >= 0 && blank(i)) i--;
+    if (runEnd - i >= FOLLOW_GAP_ROWS) {
+      if (i < 0) return null; // nothing above the run
+      return i < rows.length - viewRows ? i : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The screen area's scrollTop that shows `anchor` (from `followedRow`) as the last row in view, or
+ * the bottom for null. `cellsTop` is where the emulator's cells start inside the area's content.
+ * Without a usable cell or area height (hidden panel) it falls back to the bottom.
+ */
+export function followScrollTop(
+  anchor: number | null,
+  m: { cellsTop: number; cellHeight: number; clientHeight: number; scrollHeight: number },
+): number {
+  const bottom = Math.max(0, m.scrollHeight - m.clientHeight);
+  if (anchor === null || m.cellHeight <= 0 || m.clientHeight <= 0) return bottom;
+  return Math.min(bottom, Math.max(0, m.cellsTop + (anchor + 1) * m.cellHeight - m.clientHeight));
+}
+
+/** After a scroll of the screen area: still following when at the followed scrollTop or at the bottom. */
+export function stillFollowing(el: { scrollTop: number; scrollHeight: number; clientHeight: number }, followedTop: number): boolean {
+  return Math.abs(el.scrollTop - followedTop) < BOTTOM_SLACK_PX || atBottom(el);
+}
+
 /**
  * Split a vertical swipe (px, positive towards newer output) between the screen area, which moves
  * first within [0, maxScrollTop], and the emulator's scrollback, which gets the remainder.

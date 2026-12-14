@@ -92,6 +92,9 @@ import {
   releaseCell,
   serializeScreenFont,
   atBottom,
+  followedRow,
+  followScrollTop,
+  stillFollowing,
   splitSwipe,
   readingLines,
   parseScreenFont,
@@ -153,6 +156,10 @@ let selected: { host: string; address: string } | null = null;
 /** The emulator showing the selected session, created on first use, and what it has applied. */
 let screen: Screen | null = null;
 let termState: TermState | null = null;
+/** The screen area follows the computed position (see `followedRow`); set on every reset frame. */
+let following = true;
+/** The scrollTop last applied while following, for telling the owner's scrolls apart. */
+let followedTop = 0;
 let watching: WatchKey | null = null;
 let renewTimer: ReturnType<typeof setInterval> | undefined;
 /** A refused watch of the selected session to try again once its host lists it (see `retryAfterRefusal`). */
@@ -820,10 +827,8 @@ function setScreenFont(choice: ScreenFont) {
   } catch {
     // private mode or storage full: the choice still applies to this page
   }
-  const area = $("term-screen");
-  const pin = atBottom(area);
   screen?.setFont(choice);
-  if (pin) area.scrollTop = area.scrollHeight;
+  if (following) followScreen();
   renderFontButtons();
   if (reading) renderReading();
 }
@@ -985,6 +990,8 @@ function wireScreenInput() {
     e.preventDefault();
     e.stopPropagation();
   };
+  // Any scroll of the screen area (owner or program) decides whether new output keeps following.
+  el.addEventListener("scroll", () => (following = stillFollowing(el, followedTop)), { passive: true });
 
   let wheelAcc = 0;
   el.addEventListener(
@@ -1111,17 +1118,37 @@ function onTerm(f: TermFrame) {
     return;
   }
   const s = getScreen();
-  const area = $("term-screen");
-  // Keep a tall screen's last rows in view: after a reset, and while the owner has not scrolled away.
-  const pin = step.kind === "reset" || atBottom(area);
+  // Keep a tall screen's latest conversation in view: after a reset, and while the owner has not scrolled away.
+  const pin = step.kind === "reset" || following;
   if (step.kind === "reset") s.reset(f.cols, f.rows);
   else if (step.resize) s.resize(f.cols, f.rows);
   s.write(termBytes(f.data), () => {
-    if (pin) area.scrollTop = area.scrollHeight;
+    if (pin) {
+      following = true;
+      followScreen();
+    }
     scheduleReading();
     renderAnswer();
   });
   termState = step.next;
+}
+
+/**
+ * Scroll the screen area to its followed position: the last conversation row above a long blank run
+ * when the bottom would hide it (a short conversation in a tall terminal), else the bottom.
+ */
+function followScreen() {
+  const area = $("term-screen");
+  const g = screen?.grid();
+  const viewRows = g && g.cellHeight > 0 ? Math.floor(area.clientHeight / g.cellHeight) : 0;
+  const anchor = screen ? followedRow(screen.visibleRows(), viewRows) : null;
+  followedTop = followScrollTop(anchor, {
+    cellsTop: g ? g.top - area.getBoundingClientRect().top + area.scrollTop : 0,
+    cellHeight: g?.cellHeight ?? 0,
+    clientHeight: area.clientHeight,
+    scrollHeight: area.scrollHeight,
+  });
+  area.scrollTop = followedTop;
 }
 
 /** A session a notification asked to open, selected once its host lists it. */
