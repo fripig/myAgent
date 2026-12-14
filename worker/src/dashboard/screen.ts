@@ -31,6 +31,8 @@ export interface Screen {
   readLines(): ReadLine[];
   /** The live screen's rows as text, trailing spaces removed, whatever the owner has scrolled to. */
   visibleRows(): string[];
+  /** The text the owner has selected in the emulator, or "". */
+  selection(): string;
 }
 
 const hex6 = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
@@ -47,6 +49,8 @@ export function createScreen(container: HTMLElement, initialFont: ScreenFont = "
     disableStdin: true,
     scrollback: 1000,
     cursorBlink: false,
+    // Option-drag selects text on a Mac while the program reports the mouse (Shift elsewhere).
+    macOptionClickForcesSelection: true,
     fontFamily: cssVar("--mono") || "monospace",
     fontSize: 12,
     theme: { background: cssVar("--bg"), foreground: cssVar("--text"), cursor: cssVar("--muted") },
@@ -89,6 +93,7 @@ export function createScreen(container: HTMLElement, initialFont: ScreenFont = "
       return { left: r.left, top: r.top, cellWidth: r.width / term.cols, cellHeight: r.height / term.rows, cols: term.cols, rows: term.rows };
     },
     scrollLines: (n) => term.scrollLines(n),
+    selection: () => term.getSelection(),
     visibleRows() {
       const buf = term.buffer.active;
       const rows: string[] = [];

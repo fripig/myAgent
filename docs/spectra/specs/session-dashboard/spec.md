@@ -679,6 +679,41 @@ tests:
 -->
 
 ---
+### Requirement: Copy from the screen
+
+The session panel SHALL offer a `複製` button that writes text to the clipboard: while the reading view is off, the emulator's selection; while it is on, the page's selection inside the reading view; and, when that selection is empty or only whitespace, the emulator's live screen rows (not its scrollback) with trailing spaces of every row and empty rows at the end removed, joined with newlines. On success the panel SHALL show `已複製` in its feedback line, cleared after 3 seconds; when the clipboard cannot be written it SHALL show `無法複製`, and when there is no text it SHALL show `畫面沒有內容可複製`. While the program reports the mouse and the reading view is off, a press with Shift held (Option on macOS) SHALL NOT send a `mouse` command and SHALL start a text selection in the emulator instead.
+
+#### Scenario: No selection copies the screen
+
+- **WHEN** nothing is selected, the live screen rows are `$ ls`, ``, `a  b`, `` and `  `, and the owner presses `複製`
+- **THEN** the clipboard holds `$ ls`, ``, `a  b` joined with newlines and the panel shows `已複製`
+
+#### Scenario: The selection wins
+
+- **WHEN** the owner has selected `npm test` in the emulator and presses `複製`
+- **THEN** the clipboard holds `npm test`
+
+#### Scenario: Shift-drag selects while the program reports the mouse
+
+- **WHEN** the program has enabled mouse reporting and the owner presses on the screen with Shift held (Option on macOS) and drags
+- **THEN** no `mouse` command is sent and the dragged text is selected
+
+
+<!-- @trace
+source: screen-copy
+updated: 2026-12-14
+code:
+  - worker/public/index.html
+  - worker/public/style.css
+  - worker/src/dashboard/main.ts
+  - worker/src/dashboard/model.ts
+  - worker/src/dashboard/screen.ts
+tests:
+  - worker/test/copy.test.ts
+  - demo/check.mjs
+-->
+
+---
 ### Requirement: Screen font size control
 
 The session panel SHALL offer three buttons for the screen's font size: `A−`, `A+` and `自動`. In automatic mode, the default, the font size SHALL be the size that fits the terminal's `cols` into the panel width, kept between 6 and 20 px. `A−` and `A+` SHALL switch to a fixed size one pixel smaller or larger than the shown size rounded to a whole pixel, kept between 6 and 24 px; at a fixed size the screen SHALL scroll sideways when it is wider than the panel. `自動` SHALL return to automatic mode. The page SHALL store the choice in `localStorage` under the key `csr.screenFont` as `"auto"` or a whole number from 6 to 24, SHALL restore it when the page loads, and SHALL fall back to automatic mode for a missing or invalid stored value. Failure to read or write `localStorage` SHALL NOT break the page.

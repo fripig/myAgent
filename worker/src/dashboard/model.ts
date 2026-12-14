@@ -974,3 +974,24 @@ export async function sendSteps<T>(steps: readonly T[], send: (step: T) => Promi
   }
   return last;
 }
+
+// ---------- copy from the screen ----------
+
+/**
+ * What the 複製 button copies: the selection when it holds more than whitespace, otherwise the
+ * live screen's rows with empty rows at the end removed.
+ */
+export function copyText(selection: string, rows: readonly string[]): string {
+  if (selection.trim() !== "") return selection;
+  let end = rows.length;
+  while (end > 0 && rows[end - 1]!.trim() === "") end--;
+  return rows.slice(0, end).join("\n");
+}
+
+/**
+ * A press that selects text instead of reaching the program while it reports the mouse: Shift,
+ * or Option on a Mac (xterm.js forces its own selection for the same keys).
+ */
+export function forcesSelection(e: { shiftKey: boolean; altKey: boolean }, mac: boolean): boolean {
+  return mac ? e.altKey : e.shiftKey;
+}

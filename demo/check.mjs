@@ -55,6 +55,32 @@ try {
     check(m.metaH <= 24, `${w}px: host · address · status on one line (got ${m.metaH}px high)`);
     await p.locator("#panel .panel-head").screenshot({ path: `${OUT}head-${w}.png` });
 
+    // 複製: the live screen without a selection, the selected text in the reading view.
+    if (!mobile) {
+      await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(PAGE).origin });
+      const clip = () => p.evaluate(() => navigator.clipboard.readText());
+      await p.locator("#copy-screen").click();
+      await p.locator("#p-feedback", { hasText: "已複製" }).waitFor({ timeout: 5_000 }).catch(() => {});
+      const all = await clip();
+      check(all.includes("Do you want to proceed?") && all.includes("Esc to cancel") && !all.endsWith("\n"), `${w}px: 複製 copies the screen (got "${all.slice(-60)}")`);
+      await p.locator("#read-toggle").click();
+      const picked = await p.evaluate(() => {
+        const line = [...document.querySelectorAll("#read-view > div")].find((d) => d.textContent.includes("Do you want to proceed?"));
+        const r = document.createRange();
+        r.selectNodeContents(line);
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        return line.textContent;
+      });
+      await p.locator("#copy-screen").click();
+      await p.waitForTimeout(300);
+      const sel = await clip();
+      check(sel === picked, `${w}px: 複製 copies the reading-view selection (got "${sel.slice(0, 60)}")`);
+      await p.evaluate(() => getSelection().removeAllRanges());
+      await p.locator("#read-toggle").click();
+      await ctx.clearPermissions(); // the 開啟通知 check below needs the default permission state
+    }
+
     // Issues and Spectra views open from the panel.
     await p.locator("#issues-open").click();
     check(await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Issues view lists issues`);

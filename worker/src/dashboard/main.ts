@@ -97,6 +97,8 @@ import {
   stillFollowing,
   splitSwipe,
   readingLines,
+  copyText,
+  forcesSelection,
   parseScreenFont,
   stepScreenFont,
   SCREEN_FONT_KEY,
@@ -967,6 +969,34 @@ function restartWatch() {
   void cmd(key.host, "unwatch", { target: key.target }).then(() => syncWatch());
 }
 
+// ---------- copy from the screen ----------
+
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** The text selected inside the reading view, or "". */
+function readSelection(): string {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !$("read-view").contains(sel.anchorNode)) return "";
+  return sel.toString();
+}
+
+/** 複製: the selection (emulator or reading view), else the live screen's rows, to the clipboard. */
+function copyScreen() {
+  if (!screen) return;
+  const text = copyText(reading ? readSelection() : screen.selection(), screen.visibleRows());
+  const done = (kind: "ok" | "error", msg: string) => {
+    feedbackSeq++; // replaces an action's pending feedback, like a newer action would
+    showFeedback(kind, msg);
+    if (kind === "ok") feedbackTimer = setTimeout(() => showFeedback("none"), FEEDBACK_CLEAR_MS);
+  };
+  if (text === "") return done("error", "畫面沒有內容可複製");
+  if (!navigator.clipboard) return done("error", "無法複製");
+  navigator.clipboard.writeText(text).then(
+    () => done("ok", "已複製"),
+    () => done("error", "無法複製"),
+  );
+}
+
 // ---------- mouse input on the screen ----------
 
 /** Send mouse commands for the watched session, in order; a refusal shows in the panel's error line. */
@@ -1021,6 +1051,7 @@ function wireScreenInput() {
     "mousedown",
     (e) => {
       if (!screen || !reporting()) return; // selection and focus behave as usual
+      if (forcesSelection(e, IS_MAC)) return; // Shift (Option on a Mac): xterm.js selects text
       swallow(e);
       const button = mouseButton(e.button);
       const cell = cellAt(e.clientX, e.clientY, screen.grid());
@@ -2043,6 +2074,7 @@ function wire() {
   window.addEventListener("resize", () => screen?.fit());
   const shown = () => (reading ? readFontPx() : (screen?.fontSize() ?? 12));
   $("read-toggle").onclick = () => setReading(!reading);
+  $("copy-screen").onclick = copyScreen;
   $("font-smaller").onclick = () => setScreenFont(stepScreenFont(shown(), "A−"));
   $("font-larger").onclick = () => setScreenFont(stepScreenFont(shown(), "A+"));
   $("font-auto").onclick = () => setScreenFont(stepScreenFont(shown(), "自動"));

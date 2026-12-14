@@ -131,10 +131,13 @@ h2 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; color: var(--muted
    nothing. There the back button and the name take the first line and the controls wrap below. */
 #panel { container-type: inline-size; }
 @container (max-width: 599px) {
-  #panel .panel-head { flex-wrap: wrap; row-gap: 6px; }
-  #panel .panel-title { flex-basis: calc(100% - 52px); }
+  #panel .panel-head { flex-wrap: wrap; row-gap: 6px; column-gap: 4px; }
+  /* The refresh button joins the first line, so the controls line keeps room for 複製. */
+  #panel .panel-head > * { order: 2; }
+  #panel #back, #panel .panel-title { order: 0; }
+  #panel #refresh { order: 1; }
+  #panel .panel-title { flex-basis: calc(100% - 92px); }
   #panel .panel-title .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #panel #refresh { margin-left: auto; }
 }
 .ghost { background: none; border: 0; font-size: 18px; padding: 4px 8px; cursor: pointer; color: var(--muted); }
 /* Only the text is clamped; the age stays visible beside its last line. */
