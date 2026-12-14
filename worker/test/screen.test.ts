@@ -251,6 +251,9 @@ test("followed position example table (1-based rows; result is the 0-based ancho
     { rows: screenRows(120, [116, 120]), view: 40, want: null, note: "no non-blank row above the blank run" },
     { rows: screenRows(120, [2, 30], [35, 51], [116, 120]), view: 40, want: 50, note: "the lowest run (52–115) decides" },
     { rows: screenRows(41, [2, 10], [39, 41]), view: 50, want: null, note: "the whole screen fits" },
+    { rows: screenRows(120, [1, 16]), view: 40, want: 15, note: "the trailing run 17–120 counts: top row 1" },
+    { rows: screenRows(120, [1, 60]), view: 40, want: 59, note: "trailing run 61–120: top row 21" },
+    { rows: screenRows(120, [1, 117]), view: 40, want: null, note: "the trailing run 118–120 is only 3 rows" },
   ];
   for (const c of cases) assert.equal(followedRow(c.rows, c.view), c.want, c.note);
 });
@@ -280,6 +283,15 @@ test("Short conversation in a tall screen stays in view: t54's screen (issue #5)
   assert.equal(rows.length, 120);
   assert.equal(followedRow(rows, 40), 50, "rows 12–51 in view (1-based)");
   assert.equal(followedRow(rows, 80), null, "row 51 is in view at the bottom");
+});
+
+test("Fresh session in a tall screen stays in view: t70's screen", () => {
+  // Dashboard-created session t70 on macbook, 2026-12-14: the dashboard's emulator showed 120 rows with
+  // content only in rows 1–16 (banner, one exchange, input box, status lines) and blank rows 17–120.
+  const text = readFileSync(new URL("./fixtures/screen-fresh-session.txt", import.meta.url), "utf8");
+  const rows = text.replace(/\n$/, "").split("\n");
+  assert.equal(rows.length, 120);
+  assert.equal(followedRow(rows, 40), 15, "rows 1–16 in view: the last content row is row 16");
 });
 
 import { followScrollTop, stillFollowing } from "../src/dashboard/model.ts";

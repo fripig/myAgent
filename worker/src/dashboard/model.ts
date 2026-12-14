@@ -725,23 +725,23 @@ export const FOLLOW_GAP_ROWS = 4;
 /**
  * Where the screen area follows a tall screen ("Live screen while a session is open"): the 0-based
  * row to show as the last row in view, or null for the bottom. The anchor is the last non-blank row
- * above the lowest run of at least FOLLOW_GAP_ROWS blank rows that sits above the last non-blank
- * row; it is used only when scrolling to the bottom would hide it.
+ * above the lowest run of at least FOLLOW_GAP_ROWS blank rows; that run may be the trailing one below
+ * the last non-blank row (a fresh session) or one above the bottom block (the input box drawn on the
+ * last rows). It is used only when scrolling to the bottom would hide it.
  */
 export function followedRow(rows: readonly string[], viewRows: number): number | null {
   if (viewRows <= 0 || viewRows >= rows.length) return null;
   const blank = (i: number) => rows[i]!.trim() === "";
+  const anchorAbove = (row: number) => (row < 0 ? null : row < rows.length - viewRows ? row : null);
   let i = rows.length - 1;
-  while (i >= 0 && blank(i)) i--; // the last non-blank row
+  while (i >= 0 && blank(i)) i--; // the trailing blank run ends at the last non-blank row
+  if (rows.length - 1 - i >= FOLLOW_GAP_ROWS) return anchorAbove(i);
   // Walk up through the bottom block and each blank run until a run is long enough.
   while (i >= 0) {
     while (i >= 0 && !blank(i)) i--;
     const runEnd = i;
     while (i >= 0 && blank(i)) i--;
-    if (runEnd - i >= FOLLOW_GAP_ROWS) {
-      if (i < 0) return null; // nothing above the run
-      return i < rows.length - viewRows ? i : null;
-    }
+    if (runEnd - i >= FOLLOW_GAP_ROWS) return anchorAbove(i);
   }
   return null;
 }
