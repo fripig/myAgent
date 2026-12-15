@@ -209,22 +209,31 @@ function screenFor(host, target) {
 const STATUSES = ["進行中", "檢驗中", "測試站待檢驗", "正式站待檢驗", "已上線待檢驗", "可處理", "討論中", "已完成"];
 const PALETTE = ["#e5534b", "#d29922", "#57ab5a", "#539bf5", "#986ee2", "#c96198", "#768390"];
 const board = { statuses: STATUSES, colors: Object.fromEntries(STATUSES.slice(0, -1).map((s, i) => [s, PALETTE[i % PALETTE.length]])), done: "已完成" };
-const issue = (id, title, status, day) => ({ id, title, url: `https://github.com/example/acme-web/issues/${id}`, updatedAt: `2026-11-${day}T09:00:00Z`, status });
+const issue = (id, title, status, day, labels = []) => ({ id, title, url: `https://github.com/example/acme-web/issues/${id}`, updatedAt: `2026-11-${day}T09:00:00Z`, status, labels: [...labels, status].filter((l) => l !== "（無狀態）") });
 const issuesData = {
   root: `${HOME}/acme-web`,
   provider: "github",
+  scope: "mine",
   board,
   issues: [
-    issue(42, "結帳頁金額四捨五入差 1 元", "進行中", 30),
-    issue(38, "購物車在 iOS Safari 無法捲動", "進行中", 28),
-    issue(35, "新增免運門檻設定", "檢驗中", 27),
-    issue(31, "訂單匯出 CSV 編碼錯誤", "測試站待檢驗", 25),
-    issue(29, "會員等級折扣規則", "可處理", 22),
-    issue(27, "首頁圖片 lazy loading", "可處理", 21),
-    issue(24, "多幣別顯示", "討論中", 18),
-    issue(19, "登入頁加上記住我", "已完成", 12),
+    issue(42, "結帳頁金額四捨五入差 1 元", "進行中", 30, ["bug"]),
+    issue(38, "購物車在 iOS Safari 無法捲動", "進行中", 28, ["bug", "ios"]),
+    issue(35, "新增免運門檻設定", "檢驗中", 27, ["feature"]),
+    issue(31, "訂單匯出 CSV 編碼錯誤", "測試站待檢驗", 25, ["bug"]),
+    issue(29, "會員等級折扣規則", "可處理", 22, ["feature"]),
+    issue(27, "首頁圖片 lazy loading", "可處理", 21, ["perf"]),
+    issue(24, "多幣別顯示", "討論中", 18, ["feature"]),
+    issue(19, "登入頁加上記住我", "已完成", 12, ["feature"]),
   ],
 };
+// `scope: "all"`: every open issue, including ones assigned to others.
+const allIssuesData = {
+  ...issuesData,
+  scope: "all",
+  issues: [...issuesData.issues, issue(44, "商品頁 SEO 標題重複", "可處理", 29, ["bug", "seo"]), issue(40, "API 文件補上錯誤碼", "（無狀態）", 26, ["docs"])],
+};
+// buildbox runs an agent from before scopes and labels: it ignores `scope` and sends neither field.
+const oldIssuesData = { ...issuesData, scope: undefined, issues: issuesData.issues.map(({ labels, ...i }) => i) };
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 1, 9);
@@ -393,7 +402,8 @@ function startHost(host) {
         return snapshot();
       }
       case "issues":
-        return ok(cmd, issuesData);
+        if (host === "buildbox") return ok(cmd, oldIssuesData);
+        return ok(cmd, cmd.scope === "all" ? allIssuesData : issuesData);
       case "spectra":
         return ok(cmd, spectraData);
       case "skills":

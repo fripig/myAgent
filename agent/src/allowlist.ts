@@ -253,7 +253,7 @@ export async function handleCmd(
       case "issues": {
         const dir = siblingDir(await hc.get(target));
         if (!dir) return fail(cmd, "issues_failed", "no working directory for target");
-        return ok(cmd, await listIssues(dir, issues!.tool, issues!.read));
+        return ok(cmd, await listIssues(dir, issues!.tool, issues!.read, cmd.scope === "all" ? "all" : "mine"));
       }
       case "post-report": {
         const rec = await hc.get(target);

@@ -163,6 +163,24 @@ describe("Command routing and results", () => {
     expect("cwd" in cmd).toBe(false);
     closeAll(mb, ui);
   });
+
+  it("All scope forwarded", async () => {
+    const mb = await connectAgent("aaa");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r5", host: "macbook", action: "issues", target: "t4w", scope: "all" }));
+    const cmd = await mb.next((f) => f.type === "cmd");
+    expect(cmd.scope).toBe("all");
+    closeAll(mb, ui);
+  });
+
+  it("Other scope dropped", async () => {
+    const mb = await connectAgent("aaa");
+    const ui = await connectUi();
+    ui.ws.send(JSON.stringify({ type: "cmd", id: "r6", host: "macbook", action: "issues", target: "t4w", scope: "--author=x" }));
+    const cmd = await mb.next((f) => f.type === "cmd");
+    expect("scope" in cmd).toBe(false);
+    closeAll(mb, ui);
+  });
 });
 
 describe("Agent offline handling per host", () => {

@@ -176,6 +176,8 @@ export class Hub extends DurableObject<Env> {
       if (typeof cmd.launcher === "string") out.launcher = cmd.launcher;
       // A directory for `create` on a host with no sibling; the agent checks it.
       if (typeof cmd.cwd === "string") out.cwd = cmd.cwd;
+      // `issues` scope: only the one known value, so nothing else from the page reaches the agent.
+      if (cmd.scope === "all") out.scope = "all";
       agent.send(JSON.stringify(out));
       return;
     }

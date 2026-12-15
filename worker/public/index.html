@@ -193,6 +193,14 @@
           </div>
           <button id="i-refresh" class="chip" type="button">重新整理</button>
         </div>
+        <div class="i-tabs" role="tablist" aria-label="Issue 範圍">
+          <button id="i-tab-mine" type="button" role="tab" aria-selected="true">指派給我</button>
+          <button id="i-tab-all" type="button" role="tab" aria-selected="false">全部 open</button>
+        </div>
+        <div class="s-controls">
+          <input id="i-q" type="search" placeholder="篩選 issue（標題或 #編號）" aria-label="篩選 issue" autocomplete="off" />
+        </div>
+        <div id="i-labels" class="i-labels" role="group" aria-label="依 label 篩選" hidden></div>
         <div id="i-start-on" class="i-start-on" hidden>
           <label id="i-host-wrap">開在 <select id="i-host" aria-label="新 session 的主機"></select></label>
           <label id="i-cwd-wrap" hidden>目錄 <input id="i-cwd" type="text" maxlength="1024" aria-label="新 session 的目錄" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>

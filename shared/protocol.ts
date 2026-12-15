@@ -49,6 +49,9 @@ export const LIMITS = {
   toolMaxBytes: 1_048_576,
   /** Most issues returned by `issues`. */
   maxIssues: 100,
+  /** Most labels kept per issue, and most characters per label. */
+  maxIssueLabels: 20,
+  maxIssueLabelChars: 50,
   /** How long the dashboard waits for an `issues` result (estimate: up to three sequential tool calls). */
   issuesResultTimeoutMs: 40_000,
   /** Largest issue number accepted by `create`. */
@@ -200,6 +203,8 @@ export interface CmdFrame {
   launcher?: string;
   /** Directory for `create` without a `target`; the host agent checks it is a directory under its home. */
   cwd?: string;
+  /** `issues`: `"all"` lists every open issue instead of the owner's assigned ones; the hub forwards no other value. */
+  scope?: string;
   origin?: string;
 }
 
@@ -258,7 +263,12 @@ export interface IssueItem {
   updatedAt: string;
   /** The first label that is a board status, else NO_STATUS. */
   status: string;
+  /** Label names in the CLI's order: control characters removed, empty ones dropped, each cut to 50 characters, at most 20. */
+  labels: string[];
 }
+
+/** Which issues an `issues` reply lists: the owner's assigned ones, or every open issue. */
+export type IssueScope = "mine" | "all";
 
 export type IssueProvider = "github" | "gitlab";
 
@@ -266,6 +276,7 @@ export type IssueProvider = "github" | "gitlab";
 export interface IssuesData {
   root: string;
   provider: IssueProvider;
+  scope: IssueScope;
   board: IssueBoard;
   issues: IssueItem[];
 }

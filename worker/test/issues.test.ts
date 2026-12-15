@@ -1,12 +1,12 @@
 // Runs with `node --test worker/test/issues.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueSessionName, issueStartParams, issuesHeader, mentionedIssues, safeColor, sessionsForIssue } from "../src/dashboard/issues.ts";
+import { asIssuesData, filterIssues, groupIssues, labelChips, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueSessionName, issueStartParams, issuesHeader, mentionedIssues, safeColor, sessionsForIssue } from "../src/dashboard/issues.ts";
 import { applyFrame, emptyModel } from "../src/dashboard/model.ts";
 import type { IssueBoard, IssueItem, Terminal } from "../../shared/protocol.ts";
 
 const board3: IssueBoard = { statuses: ["進行中", "討論中", "已完成"], colors: { "進行中": "#4ade80", "討論中": "#facc15" }, done: "已完成" };
-const item = (id: number, status: string): IssueItem => ({ id, title: `t${id}`, url: "", updatedAt: "", status });
+const item = (id: number, status: string, labels: string[] = [], title = `t${id}`): IssueItem => ({ id, title, url: "", updatedAt: "", status, labels });
 
 test("Example: grouping — board order, 無狀態 last, empty groups dropped, ascending id, done flagged", () => {
   const groups = groupIssues(board3, [item(15, "進行中"), item(12, "進行中"), item(20, "已完成"), item(7, "（無狀態）")]);
@@ -79,9 +79,11 @@ test("Session mentions the issue: label and status come from the terminal; shell
 });
 
 test("asIssuesData accepts the agent's shape and rejects anything else", () => {
-  const good = { root: "/r", provider: "github", board: board3, issues: [item(1, "進行中")] };
+  const good = { root: "/r", provider: "github", scope: "all", board: board3, issues: [item(1, "進行中", ["bug"])] };
   assert.deepEqual(asIssuesData(good), good);
-  for (const bad of [null, "x", { ...good, issues: "no" }, { ...good, root: 5 }, { ...good, provider: "bitbucket" }, { ...good, board: { statuses: "x" } }, { ...good, issues: [{ id: "1" }] }]) {
+  const bad1 = { ...good, issues: [{ ...item(1, "進行中"), labels: [1] }] };
+  const bad2 = { ...good, issues: [{ ...item(1, "進行中"), labels: "bug" }] };
+  for (const bad of [null, "x", { ...good, issues: "no" }, { ...good, root: 5 }, { ...good, provider: "bitbucket" }, { ...good, board: { statuses: "x" } }, { ...good, issues: [{ id: "1" }] }, bad1, bad2]) {
     assert.equal(asIssuesData(bad), undefined, JSON.stringify(bad));
   }
 });
@@ -183,4 +185,58 @@ test("issue start row: the host select needs two online hosts; the 目錄 field 
   assert.deepEqual(issueStartOnShown(2, true), { row: true, hostSelect: true, cwd: true });
   // The view's host is offline and one other host is online: no select, but the directory is visible and editable.
   assert.deepEqual(issueStartOnShown(1, true), { row: true, hostSelect: false, cwd: true });
+});
+
+test("a reply from an agent without scope or labels counts as assigned, with no labels", () => {
+  const { labels: _l, ...old } = item(1, "進行中");
+  const d = asIssuesData({ root: "/r", provider: "github", board: board3, issues: [old] });
+  assert.equal(d?.scope, "mine");
+  assert.deepEqual(d?.issues[0]?.labels, []);
+  assert.equal(asIssuesData({ root: "/r", provider: "github", scope: "everyone", board: board3, issues: [] })?.scope, "mine");
+});
+
+test("Example: keyword matching", () => {
+  const pass = (query: string, i: IssueItem) => filterIssues([i], { query, labels: [] }).length === 1;
+  const rows: [string, IssueItem, boolean][] = [
+    ["", item(5, "x", [], "anything"), true],
+    ["#12", item(12, "x", [], "x"), true],
+    ["#12", item(120, "x", [], "x"), true],
+    ["12", item(7, "x", [], "v12 release"), true],
+    ["Login", item(7, "x", [], "fix login"), true],
+    ["#12", item(7, "x", [], "see #12"), true],
+    ["abc", item(7, "x", [], "xyz"), false],
+    ["  LOGIN  ", item(7, "x", [], "fix login"), true],
+  ];
+  for (const [q, i, want] of rows) assert.equal(pass(q, i), want, `${JSON.stringify(q)} vs #${i.id} ${i.title}`);
+});
+
+test("Keyword narrows the list", () => {
+  const issues = [item(12, "x", [], "新增登入頁"), item(120, "x", [], "登出"), item(7, "x", [], "Fix Login bug")];
+  assert.deepEqual(filterIssues(issues, { query: "login", labels: [] }).map((i) => i.id), [7]);
+});
+
+test("Example: label selection", () => {
+  const pass = (labels: string[], has: string[]) => filterIssues([item(1, "x", has)], { query: "", labels }).length === 1;
+  assert.equal(pass([], []), true);
+  assert.equal(pass(["bug"], ["bug", "ui"]), true);
+  assert.equal(pass(["bug", "ui"], ["ui"]), true);
+  assert.equal(pass(["bug"], ["ui"]), false);
+  assert.equal(pass(["bug"], []), false);
+});
+
+test("Label chip filters: chips skip board statuses, A→Z with counts; selected keeps any of its labels", () => {
+  const board: IssueBoard = { statuses: ["進行中", "已完成"], colors: {}, done: "已完成" };
+  const issues = [item(1, "進行中", ["bug", "進行中"]), item(2, "x", ["ui"]), item(3, "x", ["bug", "ui"])];
+  assert.deepEqual(labelChips(issues, board, ["bug"]), [
+    { label: "bug", count: 2, selected: true },
+    { label: "ui", count: 2, selected: false },
+  ]);
+  assert.deepEqual(filterIssues(issues, { query: "", labels: ["bug"] }).map((i) => i.id), [1, 3]);
+});
+
+test("a selected label absent from the shown issues stays as a chip with count 0", () => {
+  assert.deepEqual(labelChips([item(1, "x", ["ui"])], board3, ["bug"]), [
+    { label: "bug", count: 0, selected: true },
+    { label: "ui", count: 1, selected: false },
+  ]);
 });

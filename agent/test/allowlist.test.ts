@@ -548,9 +548,20 @@ test("issues for a live claude-code target lists the issues of its directory's r
   const data = r && r.ok ? (r.data as { root: string; provider: string; issues: unknown[] }) : undefined;
   assert.equal(data?.root, "/Users/x/git/myAgent");
   assert.equal(data?.provider, "github");
-  assert.deepEqual(data?.issues, [{ id: 12, title: "新增登入頁", url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z", status: "進行中" }]);
+  assert.deepEqual(data?.issues, [{ id: 12, title: "新增登入頁", url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z", status: "進行中", labels: ["進行中"] }]);
   assert.deepEqual(calls, ["ls", "get t4x"]);
   assert.deepEqual(started.map((a) => a[0]), ["git", "git", "gh"]);
+});
+
+test("issues with scope all lists without the assignee filter; any other scope lists assigned issues", async () => {
+  const all = fakeIssueTool();
+  const r = await handleCmd(cmd({ action: "issues", target: "t4x", scope: "all" }), withSibling({ cwd: "/a/other", foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent" } }).hc, undefined, all.deps);
+  assert.equal(r && r.ok && (r.data as { scope: string }).scope, "all");
+  assert.ok(!all.started.at(-1)!.includes("@me"));
+  const other = fakeIssueTool();
+  const r2 = await handleCmd(cmd({ action: "issues", target: "t4x", scope: "everyone" }), withSibling({ cwd: "/a/other", foreground: { argv: ["claude"], cwd: "/Users/x/git/myAgent" } }).hc, undefined, other.deps);
+  assert.equal(r2 && r2.ok && (r2.data as { scope: string }).scope, "mine");
+  assert.ok(other.started.at(-1)!.includes("@me"));
 });
 
 test("issues reports issues_failed when the target has no directory", async () => {

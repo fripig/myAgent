@@ -5,13 +5,18 @@ import { isListed, onlineHosts, type Model } from "./model.ts";
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 
-function isItem(v: unknown): v is IssueItem {
+/** An issue in the agent's shape; `labels` may be missing (an agent from before labels) but not malformed. */
+function isItem(v: unknown): boolean {
   if (typeof v !== "object" || v === null) return false;
   const i = v as Record<string, unknown>;
-  return typeof i.id === "number" && isStr(i.title) && isStr(i.url) && isStr(i.updatedAt) && isStr(i.status);
+  const labelsOk = i.labels === undefined || (Array.isArray(i.labels) && i.labels.every(isStr));
+  return typeof i.id === "number" && isStr(i.title) && isStr(i.url) && isStr(i.updatedAt) && isStr(i.status) && labelsOk;
 }
 
-/** The `data` of an `issues` result when it has the agent's shape, else undefined. */
+/**
+ * The `data` of an `issues` result when it has the agent's shape, else undefined. A reply from an agent that predates
+ * scopes and labels counts as the assigned list with no labels.
+ */
 export function asIssuesData(v: unknown): IssuesData | undefined {
   if (typeof v !== "object" || v === null) return undefined;
   const d = v as Record<string, unknown>;
@@ -20,7 +25,8 @@ export function asIssuesData(v: unknown): IssuesData | undefined {
     typeof b === "object" && b !== null && Array.isArray(b.statuses) && b.statuses.every(isStr) && isStr(b.done) && typeof b.colors === "object" && b.colors !== null;
   if (!isStr(d.root) || (d.provider !== "github" && d.provider !== "gitlab") || !boardOk) return undefined;
   if (!Array.isArray(d.issues) || !d.issues.every(isItem)) return undefined;
-  return v as IssuesData;
+  const issues = (d.issues as (Omit<IssueItem, "labels"> & { labels?: string[] })[]).map((i) => ({ ...i, labels: i.labels ?? [] }));
+  return { ...(v as IssuesData), scope: d.scope === "all" ? "all" : "mine", issues };
 }
 
 /** `GitHub · myAgent`: provider and the repository root's last path segment. */
@@ -146,4 +152,33 @@ export function issueCwdStep(
 export function issueStartOnShown(hosts: number, needsCwd: boolean): { row: boolean; hostSelect: boolean; cwd: boolean } {
   const hostSelect = hosts >= 2;
   return { row: hostSelect || needsCwd, hostSelect, cwd: needsCwd };
+}
+
+export interface IssueFilter {
+  query: string;
+  labels: readonly string[];
+}
+
+/** Issues passing the keyword (title or `#<id>`) and label filters. */
+export function filterIssues(issues: readonly IssueItem[], f: IssueFilter): IssueItem[] {
+  const q = f.query.trim().toLowerCase();
+  return issues.filter(
+    (i) => (q === "" || i.title.toLowerCase().includes(q) || `#${i.id}`.includes(q)) && (f.labels.length === 0 || i.labels.some((l) => f.labels.includes(l))),
+  );
+}
+
+export interface LabelChip {
+  label: string;
+  count: number;
+  selected: boolean;
+}
+
+/** Chips for the label filter: every non-status label of `issues` with its count, plus selected ones now absent (count 0), A→Z. */
+export function labelChips(issues: readonly IssueItem[], board: IssueBoard, selected: readonly string[]): LabelChip[] {
+  const counts = new Map<string, number>();
+  for (const i of issues) for (const l of new Set(i.labels)) if (!board.statuses.includes(l)) counts.set(l, (counts.get(l) ?? 0) + 1);
+  for (const l of selected) if (!counts.has(l)) counts.set(l, 0);
+  return [...counts]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([label, count]) => ({ label, count, selected: selected.includes(label) }));
 }

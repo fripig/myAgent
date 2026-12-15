@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { LIMITS, NO_STATUS, type IssueBoard, type IssueItem, type IssueProvider, type IssuesData } from "../../shared/protocol.ts";
+import { LIMITS, NO_STATUS, type IssueBoard, type IssueItem, type IssueProvider, type IssueScope, type IssuesData } from "../../shared/protocol.ts";
 import { hcEnv } from "./hc.ts";
 
 export const TOOL_PROGRAMS = ["git", "gh", "glab"] as const;
@@ -22,6 +22,9 @@ export const TOOL_STEPS = {
   commonDir: ["git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]],
   github: ["gh", ["issue", "list", "--assignee", "@me", "--state", "open", "--limit", "100", "--json", "number,title,labels,url,updatedAt"]],
   gitlab: ["glab", ["issue", "list", "--assignee=@me", "--per-page", "100", "--output", "json"]],
+  /** `scope: "all"`: the same lists without the assignee filter. */
+  githubAll: ["gh", ["issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,url,updatedAt"]],
+  gitlabAll: ["glab", ["issue", "list", "--per-page", "100", "--output", "json"]],
 } as const satisfies Record<string, readonly [ToolProgram, readonly string[]]>;
 
 export interface ToolOutput {
@@ -183,22 +186,27 @@ function toItem(raw: unknown, provider: IssueProvider, board: IssueBoard): Issue
     ? r.labels.map((l) => (provider === "github" ? str((l as { name?: unknown } | null)?.name) : str(l)))
     : [];
   const url = str(provider === "github" ? r.url : r.web_url);
+  const names = labels
+    .map((l) => [...l.replace(CONTROL, "")].slice(0, LIMITS.maxIssueLabelChars).join(""))
+    .filter((l) => l !== "")
+    .slice(0, LIMITS.maxIssueLabels);
   return {
     id,
     title: str(r.title).replace(CONTROL, ""),
     url: url.startsWith("https://") ? url : "",
     updatedAt: str(provider === "github" ? r.updatedAt : r.updated_at),
     status: labels.find((l) => board.statuses.includes(l)) ?? NO_STATUS,
+    labels: names,
   };
 }
 
-/** The `issues` action for a session directory: root, provider, board and the owner's open assigned issues. */
-export async function listIssues(dir: string, tool: Tool, read: FileReader = readUtf8): Promise<IssuesData> {
+/** The `issues` action for a session directory: root, provider, board and the open issues (assigned to the owner, or all). */
+export async function listIssues(dir: string, tool: Tool, read: FileReader = readUtf8, scope: IssueScope = "mine"): Promise<IssuesData> {
   const top = await tool(...TOOL_STEPS.root, dir);
   const root = top.stdout.trim();
   if (top.code !== 0 || root === "") throw new IssuesFailure("not a git repository");
   const provider = await providerOf(root, tool);
-  const [program, args] = TOOL_STEPS[provider];
+  const [program, args] = TOOL_STEPS[scope === "all" ? (provider === "github" ? "githubAll" : "gitlabAll") : provider];
   const out = await tool(program, args, root);
   if (out.code !== 0 || out.timedOut || out.overflow) throw toolFailure(program, out);
   let raws: unknown;
@@ -210,5 +218,5 @@ export async function listIssues(dir: string, tool: Tool, read: FileReader = rea
   if (!Array.isArray(raws)) throw new IssuesFailure(`${program} printed no issue list`);
   const board = await loadBoard(root, read);
   const issues = raws.flatMap((r) => toItem(r, provider, board) ?? []).slice(0, LIMITS.maxIssues);
-  return { root, provider, board, issues };
+  return { root, provider, scope, board, issues };
 }

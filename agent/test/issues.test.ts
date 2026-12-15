@@ -169,9 +169,13 @@ test("GitHub issues listed", async () => {
   assert.deepEqual(data, {
     root,
     provider: "github",
+    scope: "mine",
     board: data.board,
-    issues: [{ id: 12, title: "新增登入頁", url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z", status: "進行中" }],
+    issues: [
+      { id: 12, title: "新增登入頁", url: "https://github.com/fripig/myAgent/issues/12", updatedAt: "2026-12-01T00:00:00Z", status: "進行中", labels: ["bug", "進行中"] },
+    ],
   });
+  assert.deepEqual(calls.at(-1)!.args, ["gh", ...TOOL_STEPS.github[1]]);
   assert.equal(data.board.done, "已完成");
   assert.deepEqual(calls.map((c) => [c.args[0], c.cwd]), [["git", root], ["git", root], ["gh", root]]);
 });
@@ -190,8 +194,18 @@ test("GitLab issues listed", async () => {
   assert.deepEqual(calls.at(-1)!.args, ["glab", "issue", "list", "--assignee=@me", "--per-page", "100", "--output", "json"]);
   assert.equal(data.provider, "gitlab");
   assert.deepEqual(data.issues, [
-    { id: 303, title: "匯出 CSV", url: "https://gitlab.example.com/team/site/-/issues/303", updatedAt: "2026-11-30T00:00:00Z", status: "（無狀態）" },
+    { id: 303, title: "匯出 CSV", url: "https://gitlab.example.com/team/site/-/issues/303", updatedAt: "2026-11-30T00:00:00Z", status: "（無狀態）", labels: [] },
   ]);
+});
+
+test("All open issues listed", async () => {
+  const gh = fakeTool({ root: { stdout: "/r\n" }, remote: { stdout: "https://github.com/a/b\n" }, list: { stdout: "[]" } });
+  const data = await listIssues("/r", gh.tool, noFiles, "all");
+  assert.equal(data.scope, "all");
+  assert.deepEqual(gh.calls.at(-1)!.args, ["gh", "issue", "list", "--state", "open", "--limit", "100", "--json", "number,title,labels,url,updatedAt"]);
+  const gl = fakeTool({ root: { stdout: "/r\n" }, remote: { stdout: "git@gitlab.example.com:t/s.git\n" }, list: { stdout: "[]" } });
+  assert.equal((await listIssues("/r", gl.tool, noFiles, "all")).scope, "all");
+  assert.deepEqual(gl.calls.at(-1)!.args, ["glab", "issue", "list", "--per-page", "100", "--output", "json"]);
 });
 
 test("remote lookup failure falls back to GitLab", async () => {
@@ -266,6 +280,13 @@ test("Example: issue field mapping", async () => {
   assert.equal(mapped[0]!.url, "");
   assert.equal(mapped[1]!.title, "a[31mb");
   assert.equal(mapped[2]!.status, "討論中");
+  assert.deepEqual(mapped[2]!.labels, ["討論中", "進行中"]);
+  const [cleaned, many] = await run([
+    { number: 4, title: "x", labels: [{ name: "" }, { name: "a\u0007b" }, { name: "x".repeat(60) }], url: "", updatedAt: "" },
+    { number: 5, title: "x", labels: Array.from({ length: 25 }, (_, i) => ({ name: `l${i}` })), url: "", updatedAt: "" },
+  ]);
+  assert.deepEqual(cleaned!.labels, ["ab", "x".repeat(50)]);
+  assert.deepEqual(many!.labels, Array.from({ length: 20 }, (_, i) => `l${i}`));
   const capped = await run(Array.from({ length: 150 }, (_, i) => ({ number: i + 1, title: `t${i + 1}`, labels: [], url: `https://h/${i + 1}`, updatedAt: "" })));
   assert.equal(capped.length, 100);
   assert.equal(capped.at(-1)!.id, 100);
@@ -278,5 +299,5 @@ test("entries without a positive integer id are dropped; missing fields become e
     list: { stdout: JSON.stringify([{ number: "7" }, { number: -1 }, null, { number: 9 }]) },
   });
   const data = await listIssues("/r", tool, noFiles);
-  assert.deepEqual(data.issues, [{ id: 9, title: "", url: "", updatedAt: "", status: "（無狀態）" }]);
+  assert.deepEqual(data.issues, [{ id: 9, title: "", url: "", updatedAt: "", status: "（無狀態）", labels: [] }]);
 });

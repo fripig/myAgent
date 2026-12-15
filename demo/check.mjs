@@ -226,9 +226,70 @@ try {
       await p.locator("#issues-open").click();
       await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 });
     }
+    // Tabs and filters: 全部 open loads once with scope all; keyword and label chips filter both tabs.
+    {
+      await p.evaluate(() => {
+        window.__issueCmds = [];
+        const send = WebSocket.prototype.send;
+        if (!window.__sendPatched) {
+          window.__sendPatched = true;
+          WebSocket.prototype.send = function (d) {
+            try {
+              const f = JSON.parse(d);
+              if (f.type === "cmd" && f.action === "issues") window.__issueCmds.push(f.scope ?? "mine");
+            } catch {}
+            return send.call(this, d);
+          };
+        }
+      });
+      const ids = () => p.locator("#i-groups .i-id").allInnerTexts();
+      const tabSel = () => p.evaluate(() => [...document.querySelectorAll('#issues [role="tab"]')].map((b) => `${b.textContent}:${b.getAttribute("aria-selected")}`).join(","));
+      check((await tabSel()) === "指派給我:true,全部 open:false", `${w}px: Issues opens on 指派給我 (got ${await tabSel()})`);
+      await p.getByRole("tab", { name: "全部 open" }).click();
+      const allShown = await p.locator("#i-groups .i-id", { hasText: "#44" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      check(allShown && (await tabSel()) === "指派給我:false,全部 open:true", `${w}px: 全部 open lists issues assigned to others (#44)`);
+      await p.getByRole("tab", { name: "指派給我" }).click();
+      const mineIds = await ids();
+      await p.getByRole("tab", { name: "全部 open" }).click();
+      await p.getByRole("tab", { name: "指派給我" }).click();
+      const sent = await p.evaluate(() => window.__issueCmds.join(","));
+      check(!mineIds.includes("#44") && sent === "all", `${w}px: each tab loads once; switching back sends nothing (sent ${sent}, mine ${mineIds.join(" ")})`);
+      await p.locator("#i-q").fill("#42");
+      check((await ids()).join(",") === "#42", `${w}px: keyword #42 leaves only #42 (got ${(await ids()).join(",")})`);
+      await p.locator("#i-q").fill("zzz");
+      check((await p.locator("#i-status").innerText()) === "沒有符合篩選的 issue。", `${w}px: no match says 沒有符合篩選的 issue。`);
+      await p.locator("#i-q").fill("");
+      const chips = await p.locator("#i-labels .chip").allInnerTexts();
+      check(chips.join(",") === "bug 3,feature 4,ios 1,perf 1", `${w}px: label chips skip board statuses, A→Z with counts (got ${chips.join(",")})`);
+      await p.locator("#i-labels .chip", { hasText: /^bug / }).click();
+      const bugMine = (await ids()).sort().join(",");
+      check(bugMine === "#31,#38,#42", `${w}px: the bug chip keeps #31 #38 #42 (got ${bugMine})`);
+      await p.getByRole("tab", { name: "全部 open" }).click();
+      const bugAll = (await ids()).sort().join(",");
+      const pressed = await p.locator("#i-labels .chip", { hasText: /^bug / }).getAttribute("aria-pressed");
+      check(bugAll === "#31,#38,#42,#44" && pressed === "true", `${w}px: the bug filter is kept on 全部 open (got ${bugAll}, pressed ${pressed})`);
+      const overflow = await p.evaluate(() => {
+        const box = document.querySelector("#issues");
+        return box.scrollWidth - box.clientWidth;
+      });
+      check(overflow <= 0, `${w}px: the issue view has no horizontal overflow (${overflow}px)`);
+      if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.locator("#issues").screenshot({ path: `${OUT}issues-filter-${w}.png` });
+      await p.locator("#i-labels .chip", { hasText: /^bug / }).click();
+      await p.getByRole("tab", { name: "指派給我" }).click();
+    }
     await p.locator("#i-back").click();
     await p.locator("#spectra-open").click();
     check(await p.locator(".s-row").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Spectra view lists changes`);
+
+    // An agent from before scopes and labels: 指派給我 still lists; 全部 open says the agent is too old.
+    await p.goto(PAGE);
+    await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    await p.locator("#groups .row", { hasText: "acme-web / ci" }).first().click();
+    await p.locator("#issues-open").click();
+    const oldListed = await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    await p.getByRole("tab", { name: "全部 open" }).click();
+    const tooOld = await p.locator("#i-status", { hasText: "這台主機的 agent 版本太舊" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check(oldListed && tooOld && (await p.locator("#i-groups li").count()) === 0 && (await p.locator("#i-labels").isHidden()), `${w}px: an old agent lists 指派給我 and 全部 open says it is too old`);
 
     // Agent select in the create form: studio offers Claude Code and Codex; buildbox offers one option.
     await p.goto(PAGE);

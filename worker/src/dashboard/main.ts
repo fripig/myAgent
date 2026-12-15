@@ -8,6 +8,7 @@ import {
   SPECTRA_GROUPS,
   type IssueItem,
   type IssuesData,
+  type IssueScope,
   type MouseEvent,
   type ResultFrame,
   type SessionReport,
@@ -44,7 +45,7 @@ import {
 import { createPushControl } from "./push.ts";
 import { asSkillsData, createSkillsCache, fillPrompt, groupBySource, matchSkills, MAX_SUGGESTIONS, slashQuery, suggestKey } from "./skills.ts";
 import { sessionFromQuery, type OpenSessionMessage } from "./notify.ts";
-import { asIssuesData, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueStartParams, issuesHeader, sessionsForIssue } from "./issues.ts";
+import { asIssuesData, filterIssues, groupIssues, issueCwdStep, issueHostChoice, issueStartOnShown, issueNeedsCwd, issueStartParams, issuesHeader, labelChips, sessionsForIssue } from "./issues.ts";
 import {
   asSpectraData,
   commandText,
@@ -266,6 +267,7 @@ function cmd(
     issue?: number;
     launcher?: string;
     cwd?: string;
+    scope?: "all";
   } = {},
   timeoutMs: number = LIMITS.resultTimeoutMs,
 ): Promise<ResultFrame> {
@@ -1482,16 +1484,29 @@ function wireCreateAndClose() {
 
 // ---------- issue view ----------
 
+/** One tab's list: loaded once, kept while the view stays open, reloaded by 重新整理. */
+interface IssueTabState {
+  /** Bumped per request so a late result of an older one is dropped. */
+  seq: number;
+  loading: boolean;
+  /** Whether a request was ever sent for this tab. */
+  requested: boolean;
+  data?: IssuesData;
+  fetchedAt?: string;
+  error?: string;
+}
+
+const TOO_OLD_FOR_ALL = "這台主機的 agent 版本太舊，不支援「全部 open」。";
+
 interface IssueViewState {
   host: string;
   /** The session the view was opened from: `issues` and ▶ act beside it. */
   target: string;
-  /** Bumped per request so a late result of an older one is dropped. */
-  seq: number;
-  loading: boolean;
-  data?: IssuesData;
-  fetchedAt?: string;
-  error?: string;
+  tab: IssueScope;
+  tabs: Record<IssueScope, IssueTabState>;
+  /** Keyword and selected labels; shared by both tabs, cleared when the view closes. */
+  query: string;
+  labels: string[];
   /** Collapsed statuses; null until the first list arrives (then the done status). */
   collapsed: Set<string> | null;
   starting: boolean;
@@ -1508,29 +1523,60 @@ const errorText = (r: ResultFrame): string => (r.ok ? "" : r.detail ? `${r.error
 
 function openIssues() {
   if (!selected) return;
-  issueView = { host: selected.host, target: selected.address, seq: 0, loading: false, collapsed: null, starting: false, cwd: { shown: false, prefilled: false } };
+  const tab = (): IssueTabState => ({ seq: 0, loading: false, requested: false });
+  issueView = {
+    host: selected.host,
+    target: selected.address,
+    tab: "mine",
+    tabs: { mine: tab(), all: tab() },
+    query: "",
+    labels: [],
+    collapsed: null,
+    starting: false,
+    cwd: { shown: false, prefilled: false },
+  };
+  $<HTMLInputElement>("i-q").value = "";
   void loadIssues();
 }
 
+/** The shown tab's list, or the other tab's (for its root) when the shown one has none yet. */
+const issueData = (v: IssueViewState): IssuesData | undefined => v.tabs[v.tab].data;
+const anyIssueRoot = (v: IssueViewState): string | undefined => (v.tabs[v.tab].data ?? v.tabs[v.tab === "all" ? "mine" : "all"].data)?.root;
+
+/** Sends `issues` for the shown tab (with `scope: "all"` on 全部 open). */
 async function loadIssues() {
   const v = issueView;
   if (!v) return;
-  const seq = ++v.seq;
-  v.loading = true;
+  const scope = v.tab;
+  const t = v.tabs[scope];
+  const seq = ++t.seq;
+  t.loading = true;
+  t.requested = true;
   render();
-  const r = await cmd(v.host, "issues", { target: v.target }, LIMITS.issuesResultTimeoutMs);
-  if (issueView !== v || v.seq !== seq) return;
-  v.loading = false;
+  const r = await cmd(v.host, "issues", scope === "all" ? { target: v.target, scope: "all" } : { target: v.target }, LIMITS.issuesResultTimeoutMs);
+  if (issueView !== v || t.seq !== seq) return;
+  t.loading = false;
   const data = r.ok ? asIssuesData(r.data) : undefined;
-  if (data) {
-    v.data = data;
-    v.error = undefined;
-    v.fetchedAt = clockTime(new Date());
+  if (data && scope === "all" && data.scope !== "all") {
+    t.data = undefined;
+    t.error = TOO_OLD_FOR_ALL;
+  } else if (data) {
+    t.data = data;
+    t.error = undefined;
+    t.fetchedAt = clockTime(new Date());
     v.collapsed ??= new Set([data.board.done]);
   } else {
-    v.error = r.ok ? "issues_failed: unexpected reply" : errorText(r);
+    t.error = r.ok ? "issues_failed: unexpected reply" : errorText(r);
   }
   render();
+}
+
+function showIssueTab(scope: IssueScope) {
+  const v = issueView;
+  if (!v || v.tab === scope) return;
+  v.tab = scope;
+  if (!v.tabs[scope].requested) void loadIssues();
+  else render();
 }
 
 async function startIssue(issue: IssueItem) {
@@ -1601,38 +1647,60 @@ function renderIssues() {
   const v = issueView;
   if (!v) return;
   const online = Boolean(model.hosts.get(v.host)?.online) && ws?.readyState === WebSocket.OPEN;
-  $("i-title").textContent = v.data ? issuesHeader(v.data) : "Issues";
-  $("i-meta").textContent = [v.host, v.fetchedAt ? `更新於 ${v.fetchedAt}` : ""].filter(Boolean).join(" · ");
-  $<HTMLButtonElement>("i-refresh").disabled = !online || v.loading;
+  const t = v.tabs[v.tab];
+  const data = t.data;
+  $("i-title").textContent = data ? issuesHeader(data) : "Issues";
+  $("i-meta").textContent = [v.host, t.fetchedAt ? `更新於 ${t.fetchedAt}` : ""].filter(Boolean).join(" · ");
+  $<HTMLButtonElement>("i-refresh").disabled = !online || t.loading;
+  for (const scope of ["mine", "all"] as const) $(`i-tab-${scope}`).setAttribute("aria-selected", String(v.tab === scope));
+
+  const shown = data ? filterIssues(data.issues, { query: v.query, labels: v.labels }) : [];
+  const chips = data ? labelChips(data.issues, data.board, v.labels) : v.labels.map((label) => ({ label, count: 0, selected: true }));
+  const labelBox = $("i-labels");
+  labelBox.hidden = chips.length === 0;
+  labelBox.replaceChildren(
+    ...chips.map((c) => {
+      const b = el("button", "chip", `${c.label} ${c.count}`);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(c.selected));
+      b.onclick = () => {
+        v.labels = c.selected ? v.labels.filter((l) => l !== c.label) : [...v.labels, c.label];
+        render();
+      };
+      return b;
+    }),
+  );
+  const filtering = v.query.trim() !== "" || v.labels.length > 0;
 
   const status = $("i-status");
-  const msg: [string, string] | null = v.loading
+  const msg: [string, string] | null = t.loading
     ? ["pending", "讀取中…"]
-    : v.error
-      ? ["error", v.error]
+    : t.error
+      ? ["error", t.error]
       : v.starting
         ? ["pending", "建立中…"]
         : v.startError
           ? ["error", v.startError]
           : !online
             ? ["error", "這台主機目前離線，無法操作。"]
-            : v.data && v.data.issues.length === 0
-              ? ["pending", "沒有指派給你的 open issue。"]
-              : null;
+            : data && data.issues.length === 0
+              ? ["pending", v.tab === "all" ? "沒有 open issue。" : "沒有指派給你的 open issue。"]
+              : data && filtering && shown.length === 0
+                ? ["pending", "沒有符合篩選的 issue。"]
+                : null;
   status.hidden = msg === null;
   status.dataset.kind = msg?.[0] ?? "";
   status.textContent = msg?.[1] ?? "";
 
   const canStart = syncIssueStartOn(v);
   const box = $("i-groups");
-  if (!v.data) {
+  if (!data) {
     box.replaceChildren();
     return;
   }
-  const { data } = v;
   const collapsed = v.collapsed ?? new Set<string>();
   box.replaceChildren(
-    ...groupIssues(data.board, data.issues).map((g) => {
+    ...groupIssues(data.board, shown).map((g) => {
       const sec = el("div", g.done ? "i-group done" : "i-group");
       const h = el("h2", "");
       const toggle = el("button", "i-toggle", `${collapsed.has(g.status) ? "▸" : "▾"} ${g.status}（${g.issues.length}）`);
@@ -1670,7 +1738,7 @@ function syncIssueStartOn(v: IssueViewState): boolean {
   select.value = v.chosen ?? "";
   const input = $<HTMLInputElement>("i-cwd");
   const needed = v.chosen !== undefined && issueNeedsCwd(v, v.chosen);
-  const { value, ...cwd } = issueCwdStep(v.cwd, needed, v.data?.root, input.value);
+  const { value, ...cwd } = issueCwdStep(v.cwd, needed, anyIssueRoot(v), input.value);
   if (value !== undefined) input.value = value;
   v.cwd = cwd;
   const shown = issueStartOnShown(hosts.length, needed);
@@ -1678,12 +1746,19 @@ function syncIssueStartOn(v: IssueViewState): boolean {
   $("i-host-wrap").hidden = !shown.hostSelect;
   $("i-cwd-wrap").hidden = !shown.cwd;
   const connected = ws?.readyState === WebSocket.OPEN;
-  return connected && v.chosen !== undefined && Boolean(v.data) && (!needed || input.value.trim() !== "");
+  return connected && v.chosen !== undefined && Boolean(issueData(v)) && (!needed || input.value.trim() !== "");
 }
 
 function wireIssues() {
   $("issues-open").onclick = () => openIssues();
   $("i-refresh").onclick = () => void loadIssues();
+  $("i-tab-mine").onclick = () => showIssueTab("mine");
+  $("i-tab-all").onclick = () => showIssueTab("all");
+  $<HTMLInputElement>("i-q").oninput = (e) => {
+    if (!issueView) return;
+    issueView.query = (e.target as HTMLInputElement).value;
+    render();
+  };
   $("i-host").onchange = () => {
     if (!issueView) return;
     issueView.chosen = $<HTMLSelectElement>("i-host").value;
