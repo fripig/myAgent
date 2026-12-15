@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createDestination, createFeedback, createHostChoice, createHostsFor, createParams, cwdPrefill, emptyModel, launcherChoices, missingReportSkill, needsCwd, siblingFor, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createDestination, createFeedback, createHostChoice, createHostsFor, createParams, cwdPrefill, emptyModel, launcherChoices, missingReportSkill, needsCwd, skillNotice, siblingFor, view } from "../src/dashboard/model.ts";
 import type { Terminal } from "../../shared/protocol.ts";
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
@@ -221,4 +221,17 @@ test("Notice for an account without the skill: only the launcher marked reportSk
   assert.equal(missingReportSkill(m, "macbook", "claude"), false);
   assert.equal(missingReportSkill(m, "macbook", "nope"), false);
   assert.equal(missingReportSkill(m, "macmini", "claude-work"), false, "unknown host");
+});
+
+test("Host with a single launcher: the notice follows the default launcher when no select is shown", () => {
+  const m = model({ macmini: [term({ address: "t6", where: "pts news site / main" })], macbook: [term({ address: "t9", where: "x / 1" })] });
+  withLaunchers(m, "macmini", [{ id: "claude", label: "Claude Code", reportSkill: false } as { id: string; label: string }], "claude");
+  assert.equal(skillNotice(m, "macmini", undefined), true, "single launcher without the skill");
+  withLaunchers(m, "macbook", [{ id: "claude", label: "Claude Code" }, { id: "claude-work", label: "Claude Code（公司）", reportSkill: false } as { id: string; label: string }], "claude");
+  assert.equal(skillNotice(m, "macbook", "claude-work"), true, "the chosen launcher counts");
+  assert.equal(skillNotice(m, "macbook", "claude"), false);
+  assert.equal(skillNotice(m, "macbook", undefined), false, "no choice: the default claude has the skill");
+  withLaunchers(m, "macbook", [{ id: "claude", label: "Claude Code", reportSkill: false } as { id: string; label: string }], "gone");
+  assert.equal(skillNotice(m, "macbook", undefined), true, "an unlisted default falls back to the first launcher");
+  assert.equal(skillNotice(m, "nohost", undefined), false);
 });

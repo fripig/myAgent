@@ -124,7 +124,7 @@ import {
   onlineHosts,
   createParams,
   launcherChoices,
-  missingReportSkill,
+  skillNotice,
   emptyModel,
   filtersActive,
   findRow,
@@ -1361,7 +1361,11 @@ function syncCreateCwd(g: Group | undefined, host: string | undefined) {
 let launcherSelectHost: string | undefined;
 let launcherSelectKey = "";
 
+/** The host the create form's skill notice is about: the last one the agent select was synced for. */
+let createSkillHost: string | undefined;
+
 function syncCreateLaunchers(host: string | undefined) {
+  createSkillHost = host;
   const choice = host ? launcherChoices(model, host) : null;
   const select = $<HTMLSelectElement>("create-launcher");
   $("create-launcher-wrap").hidden = choice === null;
@@ -1384,8 +1388,9 @@ function syncCreateLaunchers(host: string | undefined) {
 
 /** The create form's notice when the chosen launcher's account has no csr-report skill. */
 function syncSkillNote() {
-  const shown = !$("create-launcher-wrap").hidden && launcherSelectHost !== undefined;
-  $("create-skill-note").hidden = !(shown && missingReportSkill(model, launcherSelectHost!, $<HTMLSelectElement>("create-launcher").value));
+  const host = $("create-form").hidden ? undefined : createSkillHost;
+  const chosen = $("create-launcher-wrap").hidden ? undefined : $<HTMLSelectElement>("create-launcher").value;
+  $("create-skill-note").hidden = !(host !== undefined && skillNotice(model, host, chosen));
 }
 
 function openCreate(key: string) {

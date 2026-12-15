@@ -184,6 +184,8 @@ const hosts = {
   },
   buildbox: {
     // t3 puts acme-web on two hosts, so the create form shows a host select (buildbox offers one launch option).
+    // Its only launcher's folder lacks the csr-report skill: the create form warns even without an agent select.
+    launchers: [{ id: "claude", label: "Claude Code", reportSkill: false }],
     // The infra recap carries markup on purpose: check.mjs asserts it is shown as text.
     terms: [t("t1", "infra / 1", "idle", 2, "infra", {
         // The terminal's shell sits in ~ while Claude Code runs in ~/code/infra: the ＋ prefill must use dir.

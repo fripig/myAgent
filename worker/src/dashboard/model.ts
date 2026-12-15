@@ -433,6 +433,15 @@ export function missingReportSkill(m: Model, host: string, id: string): boolean 
   return m.hosts.get(host)?.launchers.find((l) => l.id === id)?.reportSkill === false;
 }
 
+/** Whether the create form warns about a missing csr-report skill for `host`. */
+export function skillNotice(m: Model, host: string, chosen: string | undefined): boolean {
+  const h = m.hosts.get(host);
+  if (!h || h.launchers.length === 0) return false;
+  // With no select shown the host's default (or first) launcher is what `create` will use.
+  const id = chosen ?? (h.launchers.some((l) => l.id === h.defaultLauncher) ? h.defaultLauncher! : h.launchers[0]!.id);
+  return missingReportSkill(m, host, id);
+}
+
 export function launcherChoices(m: Model, host: string): { options: LauncherInfo[]; selected: string } | null {
   const h = m.hosts.get(host);
   if (!h || h.launchers.length < 2) return null;

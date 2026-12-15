@@ -365,6 +365,7 @@ try {
     await p.getByRole("button", { name: "在 acme-web 新建 session" }).click();
     await p.locator("#create-host").selectOption("buildbox");
     check(await p.locator("#create-launcher-wrap").isHidden(), `${w}px: switching to buildbox hides the agent select`);
+    check(await p.locator("#create-skill-note").isVisible(), `${w}px: buildbox (one launcher without csr-report) still shows the skill notice`);
     await p.locator("#create-host").selectOption("studio");
     const sel = await p.evaluate(() => ({
       shown: !document.querySelector("#create-launcher-wrap").hidden,
