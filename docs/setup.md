@@ -300,6 +300,7 @@ agent/scripts/install.sh                     # 每台電腦：沿用設定，重
 - **網頁**：這台電腦有兩個以上選項時，「＋」表單會多一個 Agent 下拉選單，預設選 `defaultLauncher`。網頁只傳選項的 `id`，程式和參數只存在這個檔案裡。
 - **Claude 的選項**（`argv` 第一個是 `claude`，或以 `/claude` 結尾的路徑）：照原本的方式啟動，額外參數放在名稱前面。狀態、「需要輸入」、回答卡片都照常。
   - 一律執行 login shell `PATH` 上的 `claude`。`argv` 第一個只用來認出這是 Claude 選項，寫成絕對路徑也不會改用那個路徑。`claude` 不在 `PATH` 上時，要先把它加進 `~/.zprofile` 的 `PATH`（見「[新 session 的 PATH](#新-session-的-path)」）。
+  - **用另一個帳號開**：加上 `configDir`，填那個帳號的 Claude Code 設定資料夾（絕對路徑或 `~/` 開頭，資料夾要已存在），例如 `{ "id": "claude-work", "label": "Claude（工作帳號）", "argv": ["claude"], "configDir": "~/.claude-work" }`。這個選項開的 session 會用 `CLAUDE_CONFIG_DIR=<configDir>` 執行。這個資料夾也要裝 `csr-report` skill，見「[工作回報與接手](#工作回報與接手選用)」。
 - **其他 CLI**（例如 `codex`、`gemini`）：
   - herdr-core 認不出它們，所以列表上的狀態一律是 `?`，不會出現在「需要輸入」，也沒有回答卡片。第一次執行時的信任資料夾、服務條款等畫面，要打開 session 看即時畫面，用按鍵回答。
   - agent 用標籤 `csr.launcher=<id>` 認出自己開的 session。你自己在 Herdr 手動開的 codex 不會出現在列表上。
@@ -314,6 +315,17 @@ Claude 在任務完成、卡住或需要你決定時，可以在最後一則訊�
 mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/csr-report" ~/.claude/skills/csr-report   # 在 repo 根目錄執行；不想用連結就改成 cp -R
 ```
+
+- **多個 Claude 帳號**：Claude Code 只讀自己設定資料夾裡的 skill。預設是 `~/.claude`；設了 `CLAUDE_CONFIG_DIR`，或用 launcher 的 `configDir`（見「[新 session 可選的 agent](#新-session-可選的-agent選用)」）開的 session，讀的是那個資料夾。所以**每個帳號的資料夾都要各裝一次**，例如帳號資料夾是 `~/.claude-work`：
+
+  ```sh
+  mkdir -p ~/.claude-work/skills
+  ln -s "$PWD/skills/csr-report" ~/.claude-work/skills/csr-report   # 在 repo 根目錄執行
+  ```
+
+  - 用連結安裝時，repo 裡的 skill 更新後，每個帳號都會一起拿到新版；用 `cp -R` 的話，每個資料夾都要自己重新複製。
+  - 裝好之後新開的 session 才會載入，已經開著的 session 要重開。
+  - agent 啟動時會檢查每個 Claude 選項的資料夾：沒裝的會在 agent log 寫一行，附上這台電腦要用的安裝指令；網頁「＋」表單選到這個選項時，也會提示這個帳號的 session 不會產生回報。裝好後不用重啟 agent，提示就會消失。
 
 - **回報怎麼進 issue**：
   - 沒有數字結論的回報，Claude 會自己用 `gh`／`glab` 貼留言，列上顯示「已貼」。
