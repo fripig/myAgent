@@ -371,6 +371,8 @@ export type ResultFrame = ResultOk | ResultErr;
 export interface LauncherInfo {
   id: string;
   label: string;
+  /** Present (false) only on a Claude launcher whose config folder lacks the csr-report skill. */
+  reportSkill?: false;
 }
 
 export interface SnapshotFrame {

@@ -1,9 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHc, execRunner, hcEnv, trimRead, HcFailure, type HcRunner, type RunOutput } from "../src/hc.ts";
+import { CREATE_ACCOUNT_ARGV, createHc, execRunner, hcEnv, trimRead, HcFailure, type HcRunner, type RunOutput } from "../src/hc.ts";
 
 const fixtures = new URL("./fixtures/", import.meta.url);
 
@@ -151,6 +152,33 @@ test("Claude launcher with arguments puts them after csr, before -n and the prom
   const { run, calls } = fakeRunner({ stdout: '{"address":"t5a"}' });
   await createHc(run).create("/a/b", "x", undefined, "請讀", OPUS);
   assert.deepEqual(calls[0], ["run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--", ...LOGIN, "--model", "opus", "-n", "x", "請讀"]);
+});
+
+test("Session started under another account: CLAUDE_CONFIG_DIR from a fixed script, the folder as an argument", async () => {
+  const { run, calls } = fakeRunner({ stdout: '{"address":"t5a"}' });
+  const WORK = { id: "claude-work", label: "Claude Code（公司）", argv: ["claude"], claude: true, configDir: "/Users/x/.claude-work" };
+  await createHc(run).create("/a/b", "修 bug", undefined, undefined, WORK);
+  assert.deepEqual(calls[0], [
+    "run", "--bg", "--json", "--no-parent", "--cwd", "/a/b", "--",
+    "/bin/zsh", "-lc", 'export CLAUDE_CONFIG_DIR="$1"; shift; exec claude "$@"', "csr", "/Users/x/.claude-work", "-n", "修 bug",
+  ]);
+  // Extra arguments and the prompt follow the folder; a path with shell characters stays one argument.
+  const odd = { ...WORK, argv: ["claude", "--model", "opus"], configDir: '/Users/x/a b"; rm -rf ~' };
+  await createHc(run).create("/a/b", "x", undefined, "請讀", odd);
+  assert.deepEqual(calls[1]!.slice(-7), ["csr", '/Users/x/a b"; rm -rf ~', "--model", "opus", "-n", "x", "請讀"]);
+});
+
+test("the account script really sets CLAUDE_CONFIG_DIR and passes the rest to claude unchanged", () => {
+  // A fake `claude` first on PATH prints what it got; -c instead of -lc keeps the owner's profile out of the test.
+  const bin = mkdtempSync(join(tmpdir(), "csr-claude-"));
+  writeFileSync(join(bin, "claude"), '#!/bin/sh\nprintf "%s\\n" "$CLAUDE_CONFIG_DIR" "$@"\n');
+  chmodSync(join(bin, "claude"), 0o755);
+  const [shell, , script, zero] = CREATE_ACCOUNT_ARGV;
+  const dir = '/Users/x/a b"; echo pwned';
+  const r = spawnSync(shell, ["-c", script, zero, dir, "-n", "修 bug"], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: "/wrong" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split("\n").slice(0, 3), [dir, "-n", "修 bug"]);
+  assert.doesNotMatch(r.stdout, /^pwned$/m);
 });
 
 test("Codex session created: generic exec with launcher and name labels", async () => {

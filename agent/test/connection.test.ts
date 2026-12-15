@@ -1029,3 +1029,41 @@ test("a report recorded as posted carries the recorded postedUrl in snapshots", 
   assert.equal(snaps().length, 2);
   assert.equal((snaps()[1]!.terminals[0]!.report as { postedUrl?: string }).postedUrl, "https://github.com/fripig/myAgent/issues/12#issuecomment-1");
 });
+
+test("Skill installed while running: reportSkill false clears in the next periodic snapshot", async () => {
+  const clock = new FakeClock();
+  const sockets: ReturnType<typeof openWs>[] = [];
+  let installed = false;
+  const set = parseLaunchers({ launchers: [{ id: "claude", label: "Claude Code", argv: ["claude"] }] });
+  const agent = new Agent({
+    config: { hubUrl: "wss://hub.example/agent", token: "t".repeat(32) },
+    hc: emptyHc,
+    launchers: set,
+    reportSkill: () => installed,
+    attacher: noAttacher,
+    connect: () => {
+      const s = openWs();
+      sockets.push(s);
+      return s.ws;
+    },
+    startEvents: quietEvents,
+    clock,
+    backoff: new Backoff(() => 0.5),
+    log: () => {},
+  });
+  const flush = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  };
+  agent.start();
+  sockets[0]!.ws.readyState = 1;
+  sockets[0]!.ws.onopen?.({});
+  await flush();
+  const snaps = () => sockets[0]!.sent.filter((f) => f.type === "snapshot");
+  assert.deepEqual(snaps()[0]!.launchers, [{ id: "claude", label: "Claude Code", reportSkill: false }]);
+  installed = true;
+  clock.advance(60_000);
+  await flush();
+  assert.equal(snaps().length, 2, "the launcher change alone sends a snapshot");
+  assert.deepEqual(snaps()[1]!.launchers, [{ id: "claude", label: "Claude Code" }]);
+  agent.stop();
+});

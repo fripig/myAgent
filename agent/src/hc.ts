@@ -17,6 +17,12 @@ export const HC_SUBCOMMANDS = ["ls", "events", "get", "read", "send", "keys", "i
 export const CREATE_ARGV = ["/bin/zsh", "-lc", 'exec claude "$@"', "csr"] as const;
 
 /**
+ * A Claude launcher with `configDir`: the folder comes as $1 (never part of the script text) and becomes
+ * CLAUDE_CONFIG_DIR after the login profile has run, so the launcher's account wins over a profile setting.
+ */
+export const CREATE_ACCOUNT_ARGV = ["/bin/zsh", "-lc", 'export CLAUDE_CONFIG_DIR="$1"; shift; exec claude "$@"', "csr"] as const;
+
+/**
  * The login shell a tagged (non-Claude) launcher starts through: it execs the launcher's argv,
  * which comes only from this host's config and follows `csr` ($0) as separate argv elements.
  */
@@ -169,7 +175,8 @@ export function createHc(run: HcRunner, timeoutMs: number = LIMITS.hcTimeoutMs):
       if (space !== undefined) args.push("--label", `herdr.space=${space}`);
       if (launcher === undefined || launcher.claude) {
         // Extra arguments of a Claude launcher (e.g. --model opus) go before the name and prompt.
-        args.push("--", ...CREATE_ARGV, ...(launcher?.argv.slice(1) ?? []));
+        const program = launcher?.configDir === undefined ? [...CREATE_ARGV] : [...CREATE_ACCOUNT_ARGV, launcher.configDir];
+        args.push("--", ...program, ...(launcher?.argv.slice(1) ?? []));
         if (name !== undefined) args.push("-n", name);
         // claude's positional prompt: the session starts with this message. Only agent-built text reaches here.
         if (prompt !== undefined) args.push(prompt);

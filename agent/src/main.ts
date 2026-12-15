@@ -7,8 +7,9 @@ import { Agent, eventsFromChild, type AgentConfig, type WsLike } from "./agent.t
 import { createHc, execRunner, spawnEvents } from "./hc.ts";
 import { createAttacher, spawnConnect } from "./attach.ts";
 import { createTool, execProcessRunner } from "./issues.ts";
-import { parseLaunchers, type LauncherSet } from "./launchers.ts";
+import { folderHasReportSkill, parseLaunchers, reportSkillFolder, reportSkillWarnings, type LauncherSet } from "./launchers.ts";
 import { createRecapReader } from "./recap.ts";
+import { fileURLToPath } from "node:url";
 import { createPostedStore } from "./post.ts";
 import { nodeDirs } from "./allowlist.ts";
 import { AGENT_VERSION, startupLine } from "./version.ts";
@@ -60,6 +61,11 @@ const configPath = process.argv[2] ?? DEFAULT_CONFIG;
 console.log(`${new Date().toISOString()} ${startupLine(AGENT_VERSION, process.pid)}`);
 const cfg = loadConfig(configPath);
 const launchers = loadLaunchers(cfg, configPath);
+// The checkout this agent runs from: its skills/csr-report is what the install command links.
+const repoDir = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
+for (const line of reportSkillWarnings(launchers, homedir(), repoDir, (folder) => folderHasReportSkill(folder))) {
+  console.log(`${new Date().toISOString()} ${line}`);
+}
 const hcPath = cfg.hcPath ?? join(homedir(), ".local", "bin", "herdr-core");
 if (!existsSync(hcPath)) fatal(`herdr-core not found at ${hcPath}`);
 
@@ -71,7 +77,12 @@ const agent = new Agent({
   startEvents: () => eventsFromChild(spawnEvents(hcPath)),
   issues: { tool: createTool(execProcessRunner()) },
   launchers,
-  recap: createRecapReader(homedir()),
+  reportSkill: (l) => {
+    const folder = reportSkillFolder(l, homedir());
+    return folder === undefined || folderHasReportSkill(folder);
+  },
+  // Sessions of other accounts (launchers with configDir) keep their recaps and reports.
+  recap: createRecapReader(homedir(), undefined, launchers.launchers.flatMap((l) => (l.configDir === undefined ? [] : [l.configDir]))),
   posted: createPostedStore(join(homedir(), ".config", "claude-session-remote", "posted-reports.json"), (msg) => console.log(`${new Date().toISOString()} ${msg}`)),
   dirs: nodeDirs(homedir()),
 });

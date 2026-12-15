@@ -124,6 +124,7 @@ import {
   onlineHosts,
   createParams,
   launcherChoices,
+  missingReportSkill,
   emptyModel,
   filtersActive,
   findRow,
@@ -1368,15 +1369,23 @@ function syncCreateLaunchers(host: string | undefined) {
     launcherSelectHost = undefined;
     launcherSelectKey = "";
     select.replaceChildren();
+    syncSkillNote();
     return;
   }
-  const key = choice.options.map((o) => `${o.id}\t${o.label}`).join("\n");
-  if (host === launcherSelectHost && key === launcherSelectKey) return; // keep the owner's pick
+  const key = choice.options.map((o) => `${o.id}\t${o.label}\t${o.reportSkill ?? ""}`).join("\n");
+  if (host === launcherSelectHost && key === launcherSelectKey) return syncSkillNote(); // keep the owner's pick
   const keep = host === launcherSelectHost ? select.value : undefined;
   select.replaceChildren(...choice.options.map((o) => new Option(o.label, o.id)));
   select.value = keep !== undefined && choice.options.some((o) => o.id === keep) ? keep : choice.selected;
   launcherSelectHost = host;
   launcherSelectKey = key;
+  syncSkillNote();
+}
+
+/** The create form's notice when the chosen launcher's account has no csr-report skill. */
+function syncSkillNote() {
+  const shown = !$("create-launcher-wrap").hidden && launcherSelectHost !== undefined;
+  $("create-skill-note").hidden = !(shown && missingReportSkill(model, launcherSelectHost!, $<HTMLSelectElement>("create-launcher").value));
 }
 
 function openCreate(key: string) {
@@ -1454,6 +1463,7 @@ function wireCreateAndClose() {
   };
   $("create-cancel").onclick = () => closeCreate();
   $("create-host").onchange = () => syncCreateHosts();
+  $("create-launcher").onchange = () => syncSkillNote();
   $("create-cwd").oninput = () => {
     const g = creatingGroup();
     syncCreateCwd(g, g ? creatingHost(g) : undefined);

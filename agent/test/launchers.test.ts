@@ -96,3 +96,63 @@ test("Invalid id stops the agent: main.ts exits before connecting and names the 
   assert.match(r.stderr, /launchers\[0\]\.id must match/);
   assert.doesNotMatch(r.stdout + r.stderr, /connect/i);
 });
+
+// ---------- configDir (Claude account folder per launcher) ----------
+
+const HOME = "/Users/x";
+const dirs = new Set(["/Users/x/.claude-work", "/Users/x/acct2"]);
+const isDir = (p: string) => dirs.has(p);
+const withDir = (launcher: object, configDir: unknown) => parseLaunchers({ launchers: [{ ...launcher, configDir }] }, HOME, isDir);
+const throwsAt = (fn: () => unknown) => assert.throws(fn, /launchers\[0\]\.configDir/);
+
+test("Example: configDir checks", () => {
+  assert.equal("configDir" in parseLaunchers({ launchers: [claude] }, HOME, isDir).launchers[0]!, false, "absent: no configDir");
+  assert.equal(withDir(claude, "~/.claude-work").launchers[0]!.configDir, "/Users/x/.claude-work");
+  assert.equal(withDir({ id: "claude", label: "C", argv: ["/opt/bin/claude", "--model", "opus"] }, "/Users/x/acct2").launchers[0]!.configDir, "/Users/x/acct2");
+  throwsAt(() => withDir(claude, ".claude-work"));
+  throwsAt(() => withDir(claude, "~/.claude-nope"));
+  throwsAt(() => withDir(codex, "~/.claude-work"));
+  throwsAt(() => withDir(claude, ""));
+});
+
+test("configDir: not a string, NUL, or over 1024 characters is refused", () => {
+  throwsAt(() => withDir(claude, ["~/.claude-work"]));
+  throwsAt(() => withDir(claude, "/Users/x/.claude-work\0"));
+  throwsAt(() => withDir(claude, `/${"a".repeat(1024)}`));
+});
+
+test("Missing folder stops the agent: the message names the field", () => {
+  assert.throws(() => withDir(claude, "~/.claude-nope"), (e: unknown) => e instanceof Error && e.message.includes("launchers[0].configDir"));
+});
+
+test("configDir never reaches the page", () => {
+  assert.deepEqual(launcherInfo(withDir(claude, "~/.claude-work")), [{ id: "claude", label: "Claude Code" }]);
+});
+
+// ---------- Report skill notice for account folders ----------
+
+import { reportSkillFolder, reportSkillWarnings } from "../src/launchers.ts";
+
+test("report skill folder: configDir, else ~/.claude; tagged launchers have none", () => {
+  const set = parseLaunchers({ launchers: [claude, { ...claude, id: "claude-work", configDir: "~/.claude-work" }, codex] }, HOME, isDir);
+  assert.deepEqual(set.launchers.map((l) => reportSkillFolder(l, HOME)), ["/Users/x/.claude", "/Users/x/.claude-work", undefined]);
+});
+
+test("Account folder without the skill: one start log line naming the launcher, the folder and the ln -s command", () => {
+  const set = parseLaunchers({ launchers: [claude, { ...claude, id: "claude-work", configDir: "~/.claude-work" }] }, HOME, isDir);
+  const has = (folder: string) => folder === "/Users/x/.claude";
+  const lines = reportSkillWarnings(set, HOME, "/Users/x/git/myAgent", has);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /claude-work/);
+  assert.ok(lines[0]!.includes("mkdir -p /Users/x/.claude-work/skills && ln -s /Users/x/git/myAgent/skills/csr-report /Users/x/.claude-work/skills/csr-report"), lines[0]);
+  assert.deepEqual(reportSkillWarnings(set, HOME, "/r", () => true), []);
+});
+
+test("launcherInfo marks launchers whose folder lacks the skill with reportSkill false, and nothing else", () => {
+  const set = parseLaunchers({ launchers: [claude, { ...claude, id: "claude-work", label: "Claude Code（公司）", configDir: "~/.claude-work" }, codex] }, HOME, isDir);
+  assert.deepEqual(launcherInfo(set, (l) => l.id !== "claude-work"), [
+    { id: "claude", label: "Claude Code" },
+    { id: "claude-work", label: "Claude Code（公司）", reportSkill: false },
+    { id: "codex", label: "Codex" },
+  ]);
+});

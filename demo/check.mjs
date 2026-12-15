@@ -371,7 +371,17 @@ try {
       options: [...document.querySelectorAll("#create-launcher option")].map((o) => o.textContent),
       value: document.querySelector("#create-launcher").value,
     }));
-    check(sel.shown && sel.options.join(",") === "Claude Code,Codex" && sel.value === "claude", `${w}px: switching to studio shows Claude Code, Codex with the default preselected (got ${JSON.stringify(sel)})`);
+    check(sel.shown && sel.options.join(",") === "Claude Code,Codex,Claude Code（公司）" && sel.value === "claude", `${w}px: switching to studio shows Claude Code, Codex, Claude Code（公司） with the default preselected (got ${JSON.stringify(sel)})`);
+    // An account without the csr-report skill: the notice shows only while that launcher is chosen.
+    check(await p.locator("#create-skill-note").isHidden(), `${w}px: no skill notice for Claude Code`);
+    await p.locator("#create-launcher").selectOption("claude-work");
+    const note = p.locator("#create-skill-note");
+    check((await note.isVisible()) && (await note.innerText()).includes("沒有安裝 csr-report skill"), `${w}px: choosing Claude Code（公司） shows the skill notice`);
+    const noteOverflow = await p.evaluate(() => document.querySelector("#create-form").scrollWidth - document.querySelector("#create-form").clientWidth);
+    check(noteOverflow <= 0, `${w}px: the skill notice causes no horizontal overflow (${noteOverflow}px)`);
+    if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.locator("#create-form").screenshot({ path: `${OUT}create-skill-note-${w}.png` });
+    await p.locator("#create-launcher").selectOption("claude");
+    check(await note.isHidden(), `${w}px: back to Claude Code hides the skill notice`);
     await p.locator("#create-cancel").click();
     await p.getByRole("button", { name: "在 infra 新建 session" }).click();
     check(await p.locator("#create-launcher-wrap").isHidden(), `${w}px: no agent select for a host with one option`);

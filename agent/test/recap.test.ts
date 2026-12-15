@@ -215,3 +215,38 @@ test("a transcript that shrank or was rewritten is scanned again from its end", 
   await writeFile(transcript, recapLine("rewritten"));
   assert.equal((await reader.read(68637))?.recap, "rewritten");
 });
+
+// ---------- Claude account folder per launcher ----------
+
+/** A home with an empty `.claude` and a second account folder `.claude-work` holding pid 512's session. */
+async function twoAccounts(): Promise<{ home: string; work: string }> {
+  const h = await mkdtemp(join(tmpdir(), "recap-acct-"));
+  await mkdir(join(h, ".claude", "sessions"), { recursive: true });
+  // A decoy transcript with the same session id under the default folder: it must not be read for this session.
+  await mkdir(join(h, ".claude", "projects", "-Users-x-git-a"), { recursive: true });
+  await writeFile(join(h, ".claude", "projects", "-Users-x-git-a", `${SID}.jsonl`), recapLine("預設帳號的摘要"));
+  const work = join(h, ".claude-work");
+  await mkdir(join(work, "sessions"), { recursive: true });
+  await mkdir(join(work, "projects", "-Users-x-git-a"), { recursive: true });
+  await writeFile(join(work, "sessions", "512.json"), JSON.stringify({ pid: 512, sessionId: SID }));
+  await writeFile(join(work, "projects", "-Users-x-git-a", `${SID}.jsonl`), recapLine("公司帳號的摘要"));
+  return { home: h, work };
+}
+
+test("Recap from the other folder: the folder holding the session file is searched, not the default one", async () => {
+  const { home: h, work } = await twoAccounts();
+  assert.equal((await createRecapReader(h, nodeRecapFs, [work]).read(512))?.recap, "公司帳號的摘要");
+  assert.equal(await createRecapReader(h).read(512), undefined, "without the extra folder nothing is found");
+});
+
+test("a pid with a session file in ~/.claude uses ~/.claude first", async () => {
+  const { home: h, work } = await twoAccounts();
+  await writeFile(join(h, ".claude", "sessions", "512.json"), JSON.stringify({ pid: 512, sessionId: SID }));
+  assert.equal((await createRecapReader(h, nodeRecapFs, [work]).read(512))?.recap, "預設帳號的摘要");
+});
+
+test("hasSession counts a session file in any configured folder", async () => {
+  const { home: h, work } = await twoAccounts();
+  assert.equal(await createRecapReader(h, nodeRecapFs, [work]).hasSession(512), true);
+  assert.equal(await createRecapReader(h).hasSession(512), false);
+});

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import type { ChildProcess } from "node:child_process";
 import { parseFrame, type CmdFrame, type Frame } from "../../shared/protocol.ts";
 import { handleCmd, siblingDir, taggedTerminals, type DirCheck, type IssueDeps } from "./allowlist.ts";
-import { launcherInfo, parseLaunchers, type LauncherSet } from "./launchers.ts";
+import { launcherInfo, parseLaunchers, type Launcher, type LauncherSet } from "./launchers.ts";
 import { NAME_LABEL } from "./hc.ts";
 import { TermWatcher } from "./watch.ts";
 import type { Attacher } from "./attach.ts";
@@ -61,6 +61,8 @@ export interface AgentDeps {
   issues?: IssueDeps;
   /** Launch options from the config; default: the built-in Claude Code only. */
   launchers?: LauncherSet;
+  /** Whether a Claude launcher's config folder has the csr-report skill; without it every launcher counts as having it. */
+  reportSkill?: (launcher: Launcher) => boolean;
   /** Checks a `create` directory against the home directory; without it `create` with `cwd` is refused. */
   dirs?: DirCheck;
   /** Reads Claude Code recaps for snapshots; without it no terminal carries a recap. */
@@ -284,8 +286,13 @@ export class Agent {
       const dir = r.agent === "claude-code" ? this.claudeDirs.get(r.address) : undefined;
       return dir ? { ...withRecap, dir } : withRecap;
     });
-    const snap = { ...this.tracker.setSnapshot(records), launchers: launcherInfo(this.launchers), defaultLauncher: this.launchers.defaultLauncher };
-    const key = JSON.stringify(snap.terminals);
+    const snap = {
+      ...this.tracker.setSnapshot(records),
+      launchers: launcherInfo(this.launchers, this.deps.reportSkill),
+      defaultLauncher: this.launchers.defaultLauncher,
+    };
+    // Launchers are part of the key: installing a report skill changes them without touching any terminal.
+    const key = JSON.stringify([snap.terminals, snap.launchers]);
     if (key === this.lastSnapshotKey) return;
     if (!this.ws || this.ws.readyState !== OPEN) return;
     this.lastSnapshotKey = key;

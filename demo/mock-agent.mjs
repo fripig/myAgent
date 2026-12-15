@@ -151,6 +151,8 @@ const hosts = {
     launchers: [
       { id: "claude", label: "Claude Code" },
       { id: "codex", label: "Codex" },
+      // A second Claude account whose folder has no csr-report skill: the create form warns when it is chosen.
+      { id: "claude-work", label: "Claude Code（公司）", reportSkill: false },
     ],
     defaultLauncher: "claude",
     screen: { t7: ["generic", "~/code/acme-web", "把購物車的計價邏輯拆成獨立模組"], t1: "acme-web-permission", t2: ["generic", "~/code/acme-web", "把首頁的圖片改成 lazy loading"], t3: ["generic", "~/code/docs-site", "更新安裝說明"] },

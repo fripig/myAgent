@@ -158,20 +158,25 @@ export interface RecapReader {
   hasSession(pid: number): Promise<boolean>;
 }
 
-export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): RecapReader {
-  const claude = join(home, ".claude");
-  const projects = join(claude, "projects");
+/**
+ * `extraDirs`: Claude Code config folders of other accounts (launchers' `configDir`). A pid's session file is looked for
+ * in `<home>/.claude` first, then in each of them; its transcript only under the folder that holds that file.
+ */
+export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs, extraDirs: readonly string[] = []): RecapReader {
+  const folders = [...new Set([join(home, ".claude"), ...extraDirs])];
   const transcripts = new Map<string, string>();
   const results = new Map<string, { size: number; mtimeMs: number; found: (Hit | undefined)[]; tailStart: number }>();
 
-  async function transcriptOf(sessionId: string): Promise<string | undefined> {
-    const known = transcripts.get(sessionId);
+  async function transcriptOf(folder: string, sessionId: string): Promise<string | undefined> {
+    const projects = join(folder, "projects");
+    const key = `${folder}\0${sessionId}`;
+    const known = transcripts.get(key);
     if (known !== undefined) {
       try {
         await fs.stat(known);
         return known;
       } catch {
-        transcripts.delete(sessionId);
+        transcripts.delete(key);
       }
     }
     for (const dir of await fs.readdir(projects)) {
@@ -181,13 +186,24 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): Reca
       } catch {
         continue;
       }
-      transcripts.set(sessionId, path);
+      transcripts.set(key, path);
       return path;
     }
     return undefined;
   }
 
-  const sessionFile = (pid: number) => join(claude, "sessions", `${pid}.json`);
+  const sessionFile = (folder: string, pid: number) => join(folder, "sessions", `${pid}.json`);
+  /** The first folder holding the pid's session file, with that file's text; undefined when none does. */
+  async function sessionOf(pid: number): Promise<{ folder: string; text: string } | undefined> {
+    for (const folder of folders) {
+      try {
+        return { folder, text: await fs.readFile(sessionFile(folder, pid)) };
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
+  }
   const validPid = (pid: number) => Number.isInteger(pid) && pid > 0;
   const facts = (found: (Hit | undefined)[]): TranscriptFacts => {
     const out: TranscriptFacts = {};
@@ -199,10 +215,12 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): Reca
   async function readAll(pid: number): Promise<TranscriptFacts> {
     if (!validPid(pid)) return {};
     try {
-      const session = JSON.parse(await fs.readFile(sessionFile(pid))) as { sessionId?: unknown } | null;
+      const owner = await sessionOf(pid);
+      if (!owner) return {};
+      const session = JSON.parse(owner.text) as { sessionId?: unknown } | null;
       const sessionId = session?.sessionId;
       if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return {};
-      const path = await transcriptOf(sessionId);
+      const path = await transcriptOf(owner.folder, sessionId);
       if (path === undefined) return {};
       const { size, mtimeMs } = await fs.stat(path);
       const cached = results.get(path);
@@ -225,12 +243,15 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs): Reca
   return {
     async hasSession(pid) {
       if (!validPid(pid)) return false;
-      try {
-        await fs.stat(sessionFile(pid));
-        return true;
-      } catch {
-        return false;
+      for (const folder of folders) {
+        try {
+          await fs.stat(sessionFile(folder, pid));
+          return true;
+        } catch {
+          continue;
+        }
       }
+      return false;
     },
     async read(pid) {
       return (await readAll(pid)).recap;

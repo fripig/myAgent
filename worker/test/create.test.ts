@@ -1,7 +1,7 @@
 // Runs with `node --test worker/test/create.test.ts` (excluded from the Workers vitest pool).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createDestination, createFeedback, createHostChoice, createHostsFor, createParams, cwdPrefill, emptyModel, launcherChoices, needsCwd, siblingFor, view } from "../src/dashboard/model.ts";
+import { DEFAULT_OPTIONS, afterClose, afterCreate, applyFrame, armStep, closeFeedback, createDestination, createFeedback, createHostChoice, createHostsFor, createParams, cwdPrefill, emptyModel, launcherChoices, missingReportSkill, needsCwd, siblingFor, view } from "../src/dashboard/model.ts";
 import type { Terminal } from "../../shared/protocol.ts";
 
 const term = (t: Partial<Terminal> & { address: string }): Terminal => ({ agent: "claude-code", cwd: "/tmp", state: "live", status: "idle", turn: 0, ...t });
@@ -212,4 +212,13 @@ test("Prefill uses the Claude Code directory: dir wins over the terminal's cwd",
   const g = group(view(m), "myAgent");
   assert.equal(needsCwd(g, "macmini"), true);
   assert.equal(cwdPrefill(g), "/Users/x/git/sideproject/myAgent");
+});
+
+test("Notice for an account without the skill: only the launcher marked reportSkill false", () => {
+  const m = model({ macbook: [term({ address: "t4c", where: "newssite / Claude Code" })] });
+  withLaunchers(m, "macbook", [{ id: "claude", label: "Claude Code" }, { id: "claude-work", label: "Claude Code（公司）", reportSkill: false } as { id: string; label: string }], "claude");
+  assert.equal(missingReportSkill(m, "macbook", "claude-work"), true);
+  assert.equal(missingReportSkill(m, "macbook", "claude"), false);
+  assert.equal(missingReportSkill(m, "macbook", "nope"), false);
+  assert.equal(missingReportSkill(m, "macmini", "claude-work"), false, "unknown host");
 });

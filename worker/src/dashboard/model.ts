@@ -428,6 +428,11 @@ export function siblingFor(g: Group, host: string): Row | undefined {
  * The agent select for `host`: its launch options in snapshot order with the default preselected
  * (the first option when the default is not listed); null when it offers one option or none.
  */
+/** Whether `host` reports that launcher `id`'s account folder lacks the csr-report skill. */
+export function missingReportSkill(m: Model, host: string, id: string): boolean {
+  return m.hosts.get(host)?.launchers.find((l) => l.id === id)?.reportSkill === false;
+}
+
 export function launcherChoices(m: Model, host: string): { options: LauncherInfo[]; selected: string } | null {
   const h = m.hosts.get(host);
   if (!h || h.launchers.length < 2) return null;
