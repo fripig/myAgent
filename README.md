@@ -92,7 +92,10 @@ repo 裡沒有任何人的個人設定：
 
 <img src="docs/images/issues.png" width="300" alt="Issues 看板：依狀態分組的 open issue">
 
-session 面板的「Issues」按鈕，列出該 session 所在 git repo 裡指派給你的 open issue。
+上方狀態列的「Issues」按鈕，列出這個 workspace 的 git repo 裡指派給你的 open issue。
+
+- **什麼時候有這個按鈕**：workspace 頁（`/?space=<workspace>`）一直都有；主頁只有在選了 session 時才有，對象是那個 session 的 workspace。Spectra 按鈕也一樣。
+- **讀哪台主機的資料夾**：選中的 session 屬於這個 workspace 且主機在線時用它；否則用這個 workspace 有 session 的第一台在線主機（依名稱排序），取該主機上 address 最小的 session。檢視標題下方會寫用的是哪台主機。這個 workspace 沒有在線的 session 時，按鈕停用。
 
 - `origin` 在 github.com 用 `gh`，其他用 `glab`。主機上要裝好並登入對應的工具。
 - **分組**：依 repo 根目錄 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的「## Issue 狀態」清單。
@@ -107,7 +110,7 @@ session 面板的「Issues」按鈕，列出該 session 所在 git repo 裡指�
 
 <img src="docs/images/spectra.png" width="300" alt="Spectra change 列表，展開一個 change 的文件與指令按鈕"> <img src="docs/images/spectra-doc.png" width="300" alt="用 markdown 檢視 proposal.md">
 
-session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change。設計參考 Herdr 桌面版的 spectra-viewer mod。
+上方狀態列的「Spectra」按鈕（出現時機與讀哪台主機同 Issues），列出這個 workspace 所在 repo 的 [Spectra](https://spectra.5xcamp.us/) change。設計參考 Herdr 桌面版的 spectra-viewer mod。
 
 - **分組**：進行中、暫存、已封存。已封存預設收起。
 - **每個 change 顯示**：任務進度（`tasks.md` 的勾選數）、提案人與日期。
@@ -116,7 +119,7 @@ session 面板的「Spectra」按鈕，列出該 session 所在 repo 的 [Spectr
 - 排序與收合記在瀏覽器的 localStorage。
 - 點 change 展開後：
   - 點文件：用 markdown 檢視，內容一律當純文字顯示。
-  - `discuss`／`apply`／`ingest`／`archive`／`commit`：把 `/spectra-<指令> <change>` 填進 prompt 框，**不會自動送出**。
+  - `discuss`／`apply`／`ingest`／`archive`／`commit`：把 `/spectra-<指令> <change>` 填進選中 session 的 prompt 框，**不會自動送出**。沒選 session 時這些按鈕停用。
   - 「複製名稱」：只複製名稱。
   - 已封存的 change 沒有指令按鈕。
 - 按「重新整理」才會重新讀取，不會自動更新。

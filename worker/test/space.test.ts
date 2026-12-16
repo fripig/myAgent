@@ -120,3 +120,45 @@ test("Create from the space header: the workspace group is found under host grou
   assert.deepEqual(to, { target: "t6s" });
   assert.deepEqual(createParams(to!, "fix", undefined), { target: "t6s", text: "fix" });
 });
+
+import { workspaceSource } from "../src/dashboard/model.ts";
+
+/** macbook (online or not) with myAgent t4w and acme t1; macbook2 online with myAgent t9 and t12; zed online with myAgent t1. */
+function sourceModel(macbookOnline: boolean) {
+  const m = emptyModel();
+  applyFrame(m, { type: "agent", host: "macbook", online: macbookOnline });
+  applyFrame(m, { type: "agent", host: "zed", online: true });
+  applyFrame(m, { type: "agent", host: "macbook2", online: true });
+  applyFrame(m, { type: "snapshot", host: "macbook", at: 1, terminals: [term("t4w", "myAgent / Claude Code"), term("t1", "acme / 1")] });
+  applyFrame(m, { type: "snapshot", host: "macbook2", at: 1, terminals: [term("t9", "myAgent / 1"), term("t12", "myAgent / 2")] });
+  applyFrame(m, { type: "snapshot", host: "zed", at: 1, terminals: [term("t1", "myAgent / 3")] });
+  return m;
+}
+
+test("workspaceSource: the selected session when it is online and in the workspace", () => {
+  assert.deepEqual(workspaceSource(sourceModel(true), "myAgent", { host: "macbook", address: "t4w" }), { host: "macbook", address: "t4w" });
+});
+
+test("workspaceSource: an offline selected host falls back to the first online host A→Z, smallest address", () => {
+  // macbook2 < zed; on macbook2 "t12" < "t9" in string order.
+  assert.deepEqual(workspaceSource(sourceModel(false), "myAgent", { host: "macbook", address: "t4w" }), { host: "macbook2", address: "t12" });
+});
+
+test("workspaceSource: a selection in another workspace is not used", () => {
+  assert.deepEqual(workspaceSource(sourceModel(true), "myAgent", { host: "macbook", address: "t1" }), { host: "macbook", address: "t4w" });
+});
+
+test("workspaceSource: no selection picks the first online host A→Z with the workspace", () => {
+  assert.deepEqual(workspaceSource(sourceModel(true), "myAgent", null), { host: "macbook", address: "t4w" });
+  assert.deepEqual(workspaceSource(sourceModel(true), "acme", null), { host: "macbook", address: "t1" });
+  assert.deepEqual(workspaceSource(sourceModel(false), "myAgent", null), { host: "macbook2", address: "t12" });
+});
+
+test("workspaceSource: a selection that is no longer listed is not used", () => {
+  assert.deepEqual(workspaceSource(sourceModel(true), "myAgent", { host: "macbook", address: "gone" }), { host: "macbook", address: "t4w" });
+});
+
+test("workspaceSource: null when no online host has a session in the workspace", () => {
+  assert.equal(workspaceSource(sourceModel(false), "acme", { host: "macbook", address: "t1" }), null);
+  assert.equal(workspaceSource(sourceModel(true), "nothing-here", null), null);
+});

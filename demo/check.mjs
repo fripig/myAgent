@@ -199,7 +199,14 @@ try {
       await ctx.clearPermissions(); // the 開啟通知 check below needs the default permission state
     }
 
-    // Issues and Spectra views open from the panel.
+    // Issues and Spectra sit in the top bar for the selected session's workspace, not in the panel.
+    const tools = await p.evaluate(() => ({
+      inPanel: document.querySelectorAll("#panel #issues-open, #panel #spectra-open").length,
+      shown: !document.querySelector("#ws-tools").hidden,
+      enabled: !document.querySelector("#issues-open").disabled && !document.querySelector("#spectra-open").disabled,
+      overflow: document.querySelector(".bar").scrollWidth - document.querySelector(".bar").clientWidth,
+    }));
+    check(tools.inPanel === 0 && tools.shown && tools.enabled && tools.overflow <= 0, `${w}px: Issues/Spectra are in the top bar, enabled, header not overflowing (got ${JSON.stringify(tools)})`);
     await p.locator("#issues-open").click();
     check(await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Issues view lists issues`);
     // ▶ can start on any online host: the view's host is preselected; another host asks for a directory.
@@ -277,13 +284,35 @@ try {
       await p.locator("#i-labels .chip", { hasText: /^bug / }).click();
       await p.getByRole("tab", { name: "指派給我" }).click();
     }
-    await p.locator("#i-back").click();
+    // Spectra from the top bar replaces the open issue view.
     await p.locator("#spectra-open").click();
     check(await p.locator(".s-row").first().waitFor({ timeout: 10_000 }).then(() => true, () => false), `${w}px: Spectra view lists changes`);
+    check(await p.locator("#issues").isHidden(), `${w}px: opening Spectra closes the issue view`);
+    // With a session selected, apply replaces its prompt box text and sends nothing.
+    await p.evaluate(() => {
+      window.__sent = [];
+      if (window.__sendAll) return;
+      window.__sendAll = true;
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (d) {
+        try {
+          const f = JSON.parse(d);
+          if (f.type === "cmd") window.__sent.push(f.action);
+        } catch {}
+        return send.call(this, d);
+      };
+      document.querySelector("#prompt").value = "hello";
+    });
+    await p.locator(".s-row").first().click();
+    await p.locator(".s-cmd", { hasText: "apply" }).first().click();
+    const filled = { prompt: await p.locator("#prompt").inputValue(), spectra: await p.locator("#spectra").isHidden(), sent: await p.evaluate(() => window.__sent) };
+    check(filled.spectra && filled.prompt === "/spectra-apply checkout-rounding-fix" && !filled.sent.includes("send"), `${w}px: apply replaces the selected session's prompt text and sends nothing (got ${JSON.stringify(filled)})`);
+    await p.locator("#prompt").fill("");
 
     // An agent from before scopes and labels: 指派給我 still lists; 全部 open says the agent is too old.
     await p.goto(PAGE);
     await p.locator("#needs-list .row").first().waitFor({ timeout: 10_000 });
+    check(await p.locator("#ws-tools").isHidden(), `${w}px: the main page with no session selected has no Issues/Spectra`);
     await p.locator("#groups .row", { hasText: "acme-web / ci" }).first().click();
     await p.locator("#issues-open").click();
     const oldListed = await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
@@ -495,6 +524,39 @@ try {
     check(sp.groupBy === "host" && sp.links === 0 && sp.add, `${w}px: space page groups by host, has ＋ and no ↗ (got ${JSON.stringify(sp)})`);
     check(sp.rows.length > 0 && sp.rows.every((l) => l.startsWith("acme-web")), `${w}px: space page lists only acme-web sessions (got ${JSON.stringify(sp.rows)})`);
     check(!(await p.locator("#needs-list .row", { hasText: "mobile-app" }).count()), `${w}px: 需要輸入 on the space page holds no other workspace`);
+    // The space page's top bar always has Issues/Spectra for the space; with nothing selected they use buildbox (A→Z).
+    {
+      const bar = await p.evaluate(() => ({ shown: !document.querySelector("#ws-tools").hidden, overflow: document.querySelector(".bar").scrollWidth - document.querySelector(".bar").clientWidth }));
+      check(bar.shown && bar.overflow <= 0, `${w}px: space page top bar shows Issues/Spectra without overflow (got ${JSON.stringify(bar)})`);
+      await p.locator("#spectra-open").click();
+      await p.locator(".s-row").first().waitFor({ timeout: 10_000 });
+      const meta = await p.locator("#s-meta").innerText();
+      check(meta.startsWith("buildbox"), `${w}px: Spectra on the space page with nothing selected queries buildbox (meta ${meta})`);
+      await p.locator(".s-row").first().click();
+      const cmds = await p.evaluate(() => ({
+        n: document.querySelectorAll(".s-cmd").length,
+        disabled: [...document.querySelectorAll(".s-cmd")].every((b) => b.disabled),
+        note: document.querySelector(".s-need-session")?.textContent ?? null,
+      }));
+      check(cmds.n > 0 && cmds.disabled && cmds.note === "先選一個 session 才能準備指令", `${w}px: with no session selected the Spectra commands are disabled with a note (got ${JSON.stringify(cmds)})`);
+      await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(PAGE).origin });
+      await p.locator(".s-actions button", { hasText: "複製名稱" }).first().click();
+      const copied = await p.locator(".s-actions button", { hasText: "已複製" }).first().waitFor({ timeout: 5_000 }).then(() => true, () => false);
+      const clipText = await p.evaluate(() => navigator.clipboard.readText()).catch(() => "");
+      await ctx.clearPermissions();
+      check(copied && clipText === "checkout-rounding-fix", `${w}px: 複製名稱 still works with no session selected (got ${copied}, ${JSON.stringify(clipText)})`);
+      check((await p.locator("#s-back").getAttribute("aria-label")) === "返回列表", `${w}px: ← is labelled 返回列表 with no session selected`);
+      if (w === WIDTHS[0] || w === WIDTHS.at(-1)) await p.screenshot({ path: `${OUT}space-spectra-${w}.png` });
+      await p.locator("#s-back").click();
+      const back = await p.evaluate(() => ({ spectra: !document.querySelector("#spectra").hidden, panel: !document.querySelector("#panel").hidden, list: document.querySelector(".list").getBoundingClientRect().height > 0 }));
+      check(!back.spectra && !back.panel && back.list, `${w}px: ← with no session selected closes Spectra back to the list (got ${JSON.stringify(back)})`);
+      await p.locator("#issues-open").click();
+      await p.locator("#i-groups li").first().waitFor({ timeout: 10_000 });
+      const iMeta = await p.locator("#i-meta").innerText();
+      await p.locator("#i-back").click();
+      const iBack = await p.evaluate(() => ({ issues: !document.querySelector("#issues").hidden, panel: !document.querySelector("#panel").hidden, list: document.querySelector(".list").getBoundingClientRect().height > 0 }));
+      check(iMeta.startsWith("buildbox") && !iBack.issues && !iBack.panel && iBack.list, `${w}px: Issues on the space page uses buildbox and ← returns to the list (meta ${iMeta}, got ${JSON.stringify(iBack)})`);
+    }
     // ＋ in the space header under host grouping opens the form for the acme-web workspace group.
     await p.locator("#space-add").click();
     const form = await p.evaluate(() => ({
@@ -518,6 +580,8 @@ try {
     await p.waitForFunction(() => !document.querySelector("#space-empty").hidden, null, { timeout: 10_000 }).catch(() => {});
     const none = await p.evaluate(() => ({ text: document.querySelector("#space-empty").textContent, shown: !document.querySelector("#space-empty").hidden, add: !document.querySelector("#space-add").hidden, noMatch: !document.querySelector("#no-match").hidden }));
     check(none.shown && none.text === "沒有 nothing-here 的 session" && !none.add && !none.noMatch, `${w}px: unknown space shows its empty line and no ＋ (got ${JSON.stringify(none)})`);
+    const noSource = await p.evaluate(() => ["#issues-open", "#spectra-open"].map((id) => { const b = document.querySelector(id); return `${b.disabled}:${b.title}`; }));
+    check(!(await p.locator("#ws-tools").isHidden()) && noSource.every((x) => x === "true:這個 workspace 沒有在線的 session"), `${w}px: a workspace with no online session disables Issues/Spectra with a title (got ${JSON.stringify(noSource)})`);
     // A notification link on a space page keeps the space in the URL.
     await p.goto(`${PAGE}?space=acme-web&host=studio&address=t2`);
     const spOpened = await p.locator("#p-label").filter({ hasText: "acme-web / 2" }).waitFor({ timeout: 10_000 }).then(() => true, () => false);

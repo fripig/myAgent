@@ -473,6 +473,21 @@ export function onlineHosts(m: Model): string[] {
   return [...m.hosts].filter(([, h]) => h.online).map(([name]) => name).sort();
 }
 
+/**
+ * The session whose directory the top bar's Issues and Spectra query for `workspace`: the selected one when it is
+ * listed, in the workspace and online; else the smallest address (string order) on the first online host (A→Z)
+ * with a session in the workspace; else null.
+ */
+export function workspaceSource(m: Model, workspace: string, selected: { host: string; address: string } | null): { host: string; address: string } | null {
+  const rows = allRows(m).filter((r) => r.workspace === workspace && r.online);
+  if (selected && rows.some((r) => r.host === selected.host && r.address === selected.address)) return { host: selected.host, address: selected.address };
+  for (const host of onlineHosts(m)) {
+    const addresses = rows.filter((r) => r.host === host).map((r) => r.address).sort();
+    if (addresses.length > 0) return { host, address: addresses[0] };
+  }
+  return null;
+}
+
 /** The "＋" form's host select: every online host, preselecting the first with a row in the group, else the first listed. */
 export function createHostChoice(m: Model, g: Group): { hosts: string[]; preselect: string | undefined } {
   const hosts = onlineHosts(m);

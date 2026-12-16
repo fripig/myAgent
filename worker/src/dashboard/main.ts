@@ -122,6 +122,7 @@ import {
   cwdPrefill,
   needsCwd,
   onlineHosts,
+  workspaceSource,
   createParams,
   launcherChoices,
   skillNotice,
@@ -490,7 +491,33 @@ function render() {
   $("no-match").hidden = v.hostStates.length === 0 || v.shown > 0 || spaceEmpty;
   $("space-empty").hidden = !spaceEmpty;
   if (space !== null) $("space-add").hidden = spaceEmpty || onlineHosts(model).length === 0;
+  renderWorkspaceTools();
   renderPanel();
+}
+
+/** The workspace the top bar's Issues and Spectra act on: this page's space, else the selected session's. */
+function toolsWorkspace(): string | null {
+  return space ?? currentRow()?.workspace ?? null;
+}
+
+/** Where the top bar's Issues and Spectra send their command, or null when the workspace has no online session. */
+function toolsSource(): { host: string; address: string } | null {
+  const workspace = toolsWorkspace();
+  return workspace === null ? null : workspaceSource(model, workspace, selected);
+}
+
+function renderWorkspaceTools() {
+  const workspace = toolsWorkspace();
+  $("ws-tools").hidden = workspace === null;
+  const source = workspace === null ? null : workspaceSource(model, workspace, selected);
+  // Like the panel's controls before, they also wait while the page itself is not connected.
+  const connected = ws?.readyState === WebSocket.OPEN;
+  for (const id of ["issues-open", "spectra-open"]) {
+    const b = $<HTMLButtonElement>(id);
+    b.disabled = source === null || !connected;
+    if (source === null) b.title = "這個 workspace 沒有在線的 session";
+    else b.removeAttribute("title");
+  }
 }
 
 function currentRow(): Row | undefined {
@@ -502,7 +529,7 @@ function renderPanel() {
   const panel = $("panel");
   $("spectra").hidden = !spectraView;
   if (spectraView) {
-    // The Spectra view takes the panel's place until ← returns to the session.
+    // The Spectra view takes the panel's place until ← returns to the session (or the list, with none selected).
     $("issues").hidden = true;
     panel.hidden = true;
     document.body.classList.add("has-panel");
@@ -511,7 +538,7 @@ function renderPanel() {
   }
   $("issues").hidden = !issueView;
   if (issueView) {
-    // The issue view takes the panel's place until ← returns to the session.
+    // The issue view takes the panel's place until ← returns to the session (or the list, with none selected).
     panel.hidden = true;
     document.body.classList.add("has-panel");
     renderIssues();
@@ -536,7 +563,7 @@ function renderPanel() {
   recap.replaceChildren(...(r?.recap ? [recapBlock("panel-recap", r)] : []));
   renderReport(r, online);
   $("p-offline").hidden = online;
-  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh, #issues-open, #spectra-open")) {
+  for (const el of panel.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button[data-key], #prompt, #send, #interrupt, #close, #refresh")) {
     el.disabled = !online;
   }
   renderAnswer();
@@ -1539,11 +1566,13 @@ let issueView: IssueViewState | null = null;
 const errorText = (r: ResultFrame): string => (r.ok ? "" : r.detail ? `${r.error}: ${r.detail}` : r.error);
 
 function openIssues() {
-  if (!selected) return;
+  const source = toolsSource();
+  if (!source) return;
+  spectraView = null;
   const tab = (): IssueTabState => ({ seq: 0, loading: false, requested: false });
   issueView = {
-    host: selected.host,
-    target: selected.address,
+    host: source.host,
+    target: source.address,
     tab: "mine",
     tabs: { mine: tab(), all: tab() },
     query: "",
@@ -1663,6 +1692,7 @@ function issueRow(v: IssueViewState, issue: IssueItem, root: string, canStart: b
 function renderIssues() {
   const v = issueView;
   if (!v) return;
+  $("i-back").setAttribute("aria-label", selected ? "返回 session" : "返回列表");
   const online = Boolean(model.hosts.get(v.host)?.online) && ws?.readyState === WebSocket.OPEN;
   const t = v.tabs[v.tab];
   const data = t.data;
@@ -1827,6 +1857,8 @@ interface SpectraViewState {
   rev: number;
   renderedRev: number;
   renderedOnline: boolean | null;
+  /** Whether a session was selected at the last list rebuild: command buttons depend on it. */
+  renderedSelected: boolean | null;
 }
 
 let spectraView: SpectraViewState | null = null;
@@ -1855,11 +1887,12 @@ function spectraChanged(v: SpectraViewState) {
 }
 
 function openSpectra() {
-  if (!selected) return;
+  const source = toolsSource();
+  if (!source) return;
   issueView = null;
   spectraView = {
-    host: selected.host,
-    target: selected.address,
+    host: source.host,
+    target: source.address,
     seq: 0,
     loading: false,
     query: "",
@@ -1869,6 +1902,7 @@ function openSpectra() {
     rev: 0,
     renderedRev: -1,
     renderedOnline: null,
+    renderedSelected: null,
   };
   $<HTMLInputElement>("s-q").value = "";
   $("spectra").scrollTop = 0;
@@ -2164,6 +2198,7 @@ function closeSkillUi() {
 
 /** Puts `/spectra-<command> <name>` in the session's prompt box without sending it. */
 function prepareCommand(text: string) {
+  if (!selected) return;
   spectraView = null;
   render();
   screen?.fit(); // the panel was hidden while the Spectra view was open
@@ -2270,6 +2305,8 @@ function changeRow(v: SpectraViewState, group: SpectraGroup, c: SpectraChange): 
       b.type = "button";
       b.setAttribute("aria-label", `在 prompt 填入 ${commandText(command, c.name)}`);
       b.onclick = () => prepareCommand(commandText(command, c.name));
+      // Opened from a workspace page with no session selected: there is no prompt box to fill.
+      b.disabled = selected === null;
       actions.append(b);
     }
   }
@@ -2278,6 +2315,7 @@ function changeRow(v: SpectraViewState, group: SpectraGroup, c: SpectraChange): 
   copy.onclick = () => copyChangeName(v, key, c.name);
   actions.append(copy);
   detail.append(actions);
+  if (group !== "archived" && selected === null) detail.append(el("p", "s-need-session", "先選一個 session 才能準備指令"));
   li.append(detail);
   return li;
 }
@@ -2344,7 +2382,7 @@ function renderSpectra() {
   const doc = v.doc;
   $("s-list").hidden = Boolean(doc);
   $("s-doc").hidden = !doc;
-  $("s-back").setAttribute("aria-label", doc ? "返回 change 列表" : "返回 session");
+  $("s-back").setAttribute("aria-label", doc ? "返回 change 列表" : selected ? "返回 session" : "返回列表");
   $("s-title").textContent = doc ? `${doc.name} / ${doc.path}` : v.data ? spectraHeader(v.data) : "Spectra";
   $("s-meta").textContent = [v.host, !doc && v.fetchedAt ? `更新於 ${v.fetchedAt}` : ""].filter(Boolean).join(" · ");
   $<HTMLButtonElement>("s-refresh").disabled = !online || (doc ? doc.loading : v.loading);
@@ -2376,9 +2414,10 @@ function renderSpectra() {
     $("s-groups").replaceChildren();
     return;
   }
-  if (v.renderedRev === v.rev && v.renderedOnline === online) return;
+  if (v.renderedRev === v.rev && v.renderedOnline === online && v.renderedSelected === (selected !== null)) return;
   v.renderedRev = v.rev;
   v.renderedOnline = online;
+  v.renderedSelected = selected !== null;
   renderSpectraList(v, v.data);
 }
 
