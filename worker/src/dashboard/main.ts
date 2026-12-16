@@ -139,6 +139,8 @@ import {
   spaceUrl,
   prefsKey,
   allRows,
+  panelMetaLine,
+  rowSubLine,
   SPACE_DEFAULT_OPTIONS,
   DEFAULT_OPTIONS,
   watchPlan,
@@ -325,7 +327,7 @@ function rowButton(r: Row, showHost: boolean): HTMLLIElement {
   top.append(label, pill);
   const sub = document.createElement("div");
   sub.className = "sub";
-  sub.textContent = [showHost ? r.host : "", r.launcherLabel ?? "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
+  sub.textContent = rowSubLine(r, showHost);
   b.append(top, sub);
   if (r.recap) b.append(recapBlock("recap", r));
   const report = reportRowNode(document, r, Date.now());
@@ -525,7 +527,7 @@ function renderPanel() {
   const r = currentRow();
   const online = Boolean(r?.online) && ws?.readyState === WebSocket.OPEN;
   $("p-label").textContent = r?.label ?? selected.address;
-  $("p-meta").textContent = `${selected.host} · ${selected.address} · ${r?.status ?? "已結束"}`;
+  $("p-meta").textContent = panelMetaLine(selected.host, selected.address, r);
   const msg = $("p-msg");
   msg.hidden = !r?.statusMsg;
   msg.textContent = r?.statusMsg ?? "";

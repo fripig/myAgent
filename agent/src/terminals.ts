@@ -47,6 +47,8 @@ export function toTerminal(r: HcTerminalRecord): Terminal {
   else if (typeof r.reportInvalid === "number" && Number.isFinite(r.reportInvalid)) t.reportInvalid = r.reportInvalid;
   const dir = str(r.dir);
   if (dir) t.dir = dir;
+  const sessionName = str(r.sessionName);
+  if (sessionName) t.sessionName = sessionName;
   applyStatus(t, r.status);
   return t;
 }

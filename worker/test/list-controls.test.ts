@@ -128,6 +128,15 @@ test("Text search matches cwd, address and host too", () => {
   assert.deepEqual(addresses(view(m, opts({ query: "   " }))), ["t1", "t48", "t4w"]);
 });
 
+test("Text search matches the session name", () => {
+  const m = model({
+    macbook2: [term({ address: "t3", where: "reports / 1", sessionName: "daily-issue-report-history" }), term({ address: "t4w", where: "myAgent / 1" })],
+  });
+  const v = view(m, opts({ query: "DAILY-issue" }));
+  assert.deepEqual(addresses(v), ["t3"]);
+  assert.deepEqual([v.shown, v.total], [1, 2]);
+});
+
 test("Filters combine", () => {
   const m = model({
     macbook: [term({ address: "b1", status: "working" })],

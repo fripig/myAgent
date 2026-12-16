@@ -29,6 +29,7 @@ const NODE_TESTS = [
   "test/reload.test.ts",
   "test/copy.test.ts",
   "test/skills.test.ts",
+  "test/session-name.test.ts",
 ];
 const PUSH_DISABLED = "test/push-disabled.test.ts";
 const PUSH_BADKEY = "test/push-badkey.test.ts";

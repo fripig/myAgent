@@ -274,6 +274,7 @@ export class Agent {
     records = records.map((r) => {
       const facts = r.launcher === undefined ? recaps.get(r.address) : undefined;
       let withRecap: HcTerminalRecord = facts?.recap ? { ...r, recap: facts.recap.recap, recapAt: facts.recap.recapAt } : r;
+      if (facts?.sessionName) withRecap = { ...withRecap, sessionName: facts.sessionName };
       if (facts?.report) {
         if ("report" in facts.report) {
           const report = facts.report.report;
@@ -299,7 +300,7 @@ export class Agent {
     this.sendFrame(snap);
   }
 
-  /** The latest recap and report of each live local Claude Code terminal, by address; any failure leaves a terminal out. */
+  /** The latest recap, report and session name of each live local Claude Code terminal, by address; any failure leaves a terminal out. */
   private async lookupRecaps(): Promise<Map<string, TranscriptFacts>> {
     const found = new Map<string, TranscriptFacts>();
     const reader = this.deps.recap;
@@ -317,7 +318,7 @@ export class Agent {
         try {
           const pid = await this.recapPid(r.address, reader);
           const facts = pid === undefined ? undefined : await reader.readAll(pid);
-          if (facts && (facts.recap || facts.report)) found.set(r.address, facts);
+          if (facts && (facts.recap || facts.report || facts.sessionName)) found.set(r.address, facts);
         } catch {
           // no recap for this terminal
         }

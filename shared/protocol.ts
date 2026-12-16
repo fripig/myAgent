@@ -76,6 +76,8 @@ export const LIMITS = {
   pushTtlSeconds: 3600,
   /** Longest Claude Code recap kept on a terminal (measured: 588 recaps were at most 286 characters, 2026-12-09). */
   maxRecapChars: 400,
+  /** Longest Claude Code session name kept on a terminal (estimate: 5× the longest of 18 session files measured 2026-12-16, 40 characters). */
+  maxClaudeSessionNameChars: 200,
   /** Longest `summary` kept in a session report (estimate: a few sentences; revisit after use). */
   maxReportSummaryChars: 600,
   /** Longest other string kept in a session report (commit title, command, result, blocker, question). */
@@ -152,6 +154,8 @@ export interface Terminal {
   reportInvalid?: number;
   /** Claude Code's own working directory (what `create` beside it uses); `cwd` is the terminal's. Only on `claude-code` terminals. */
   dir?: string;
+  /** Claude Code's own session name (`claude -n`, `/rename`, or its own title), cleaned and cut to `LIMITS.maxClaudeSessionNameChars`. Only on `claude-code` terminals. */
+  sessionName?: string;
 }
 
 export const REPORT_POSTS = ["posted", "review", "none"] as const;

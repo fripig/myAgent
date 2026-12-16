@@ -303,6 +303,13 @@ try {
     const markup = await recapOf("infra / 1").evaluate((el) => ({ text: el.textContent, imgs: el.querySelectorAll("img").length })).catch(() => ({ text: "", imgs: -1 }));
     check(markup.text.includes("<img src=x onerror=alert(1)>") && markup.imgs === 0, `${w}px: markup in a recap is shown as text (got ${JSON.stringify(markup)})`);
     check(markup.text.includes("3 小時前"), `${w}px: infra / 1 recap reads 3 小時前`);
+
+    // Claude Code session names: after the host in the row's second line, markup shown as text, found by the search.
+    const subOf = (label) => p.locator("#groups .row", { hasText: label }).first().locator(".sub");
+    const named = await subOf("api-gateway / 1").innerText().catch(() => "");
+    check(named.includes("rate-limit-monitor"), `${w}px: api-gateway / 1 shows its session name (got "${named}")`);
+    const nameMarkup = await subOf("data-pipeline / 1").evaluate((el) => ({ text: el.textContent, bs: el.querySelectorAll("b").length })).catch(() => ({ text: "", bs: -1 }));
+    check(nameMarkup.text.includes("<b>x</b>") && nameMarkup.bs === 0, `${w}px: markup in a session name is shown as text (got ${JSON.stringify(nameMarkup)})`);
     const clamp = await recapOf("mobile-app / 2").evaluate((el) => {
       const text = el.querySelector(".recap-text");
       const age = el.querySelector(".recap-age");

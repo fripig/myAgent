@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanRecap, createRecapReader, nodeRecapFs, RECAP_CHUNK_BYTES, RECAP_SCAN_BYTES, type RecapFs } from "../src/recap.ts";
+import { cleanRecap, cleanSessionName, createRecapReader, nodeRecapFs, RECAP_CHUNK_BYTES, RECAP_SCAN_BYTES, type RecapFs } from "../src/recap.ts";
 
 const SID = "cb209ec7-2fc2-473d-ae29-86b1014ab0f0";
 const SUFFIX = " (turn off recaps in /config)";
@@ -249,4 +249,64 @@ test("hasSession counts a session file in any configured folder", async () => {
   const { home: h, work } = await twoAccounts();
   assert.equal(await createRecapReader(h, nodeRecapFs, [work]).hasSession(512), true);
   assert.equal(await createRecapReader(h).hasSession(512), false);
+});
+
+// ---------- Claude Code session name in snapshots ----------
+
+/** Rewrite pid 68637's session file with these extra fields. */
+async function nameSession(h: string, extra: Record<string, unknown>, sessionId: string = SID): Promise<void> {
+  await writeFile(join(h, ".claude", "sessions", "68637.json"), JSON.stringify({ pid: 68637, sessionId, ...extra }));
+}
+
+test("Example: session name cleanup", async () => {
+  const rows: [unknown, unknown, string | undefined][] = [
+    ["user", "daily-issue-report-history", "daily-issue-report-history"],
+    ["auto", "  Orca 工作流軟體替代可能 ", "Orca 工作流軟體替代可能"],
+    ["user", "a\u0007b", "ab"],
+    ["user", "x".repeat(250), "x".repeat(199) + "…"],
+    ["user", "   ", undefined],
+    ["derived", "projects-7f", undefined],
+    [undefined, "x", undefined],
+    ["user", 42, undefined],
+  ];
+  for (const [nameSource, name, want] of rows) {
+    const { home: h } = await home(otherLine(1));
+    await nameSession(h, { ...(nameSource === undefined ? {} : { nameSource }), name });
+    assert.equal((await createRecapReader(h).readAll(68637)).sessionName, want, JSON.stringify([nameSource, name]));
+  }
+});
+
+test("cleanSessionName: exactly 200 characters is kept whole", () => {
+  assert.equal(cleanSessionName("字".repeat(200)), "字".repeat(200));
+  assert.equal(cleanSessionName("字".repeat(201)), "字".repeat(199) + "…");
+});
+
+test("Name set by the owner is read even when the session has no transcript yet", async () => {
+  const { home: h } = await home(otherLine(1), "0b1d2c3e-0000-4000-8000-000000000000");
+  await nameSession(h, { name: "daily-issue-report-history", nameSource: "user" }, "0b1d2c3e-0000-4000-8000-000000000000");
+  assert.deepEqual(await createRecapReader(h).readAll(68637), { sessionName: "daily-issue-report-history" });
+});
+
+test("Rename reaches the reader while the transcript is unchanged", async () => {
+  const { home: h } = await home(recapLine("R"));
+  const reader = createRecapReader(h);
+  await nameSession(h, { name: "A", nameSource: "user" });
+  assert.equal((await reader.readAll(68637)).sessionName, "A");
+  await nameSession(h, { name: "B", nameSource: "user" });
+  const after = await reader.readAll(68637);
+  assert.equal(after.sessionName, "B");
+  assert.equal(after.recap?.recap, "R", "the cached recap is still returned");
+});
+
+test("Session file of another account gives its session name", async () => {
+  const { home: h, work } = await twoAccounts();
+  await writeFile(join(work, "sessions", "512.json"), JSON.stringify({ pid: 512, sessionId: SID, name: "安全性套件升版清單", nameSource: "auto" }));
+  assert.equal((await createRecapReader(h, nodeRecapFs, [work]).readAll(512)).sessionName, "安全性套件升版清單");
+});
+
+test("A failing transcript lookup still gives the session name", async () => {
+  const h = await mkdtemp(join(tmpdir(), "recap-noprojects-"));
+  await mkdir(join(h, ".claude", "sessions"), { recursive: true });
+  await writeFile(join(h, ".claude", "sessions", "68637.json"), JSON.stringify({ pid: 68637, sessionId: SID, name: "N", nameSource: "user" }));
+  assert.deepEqual(await createRecapReader(h).readAll(68637), { sessionName: "N" }, "no projects folder at all");
 });

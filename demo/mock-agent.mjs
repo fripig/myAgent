@@ -119,7 +119,7 @@ function paint(lines) {
 }
 
 // ---- hosts ----------------------------------------------------------------------------------
-const t = (address, where, status, turn, cwd, extra = {}) => ({ address, agent: "claude-code", cwd: `${HOME}/${cwd}`, state: "live", status, turn, where, ...extra });
+const t = (address, where, status, turn, cwd, ...extras) => Object.assign({ address, agent: "claude-code", cwd: `${HOME}/${cwd}`, state: "live", status, turn, where }, ...extras);
 // Claude Code recaps, as a host agent reads them from the session transcript; recapAt is relative to start-up.
 const MIN = 60_000;
 const recap = (text, agoMs) => ({ recap: text, recapAt: Date.now() - agoMs });
@@ -171,7 +171,8 @@ const hosts = {
           3 * 24 * 60 * MIN + 5 * MIN,
         ),
       ),
-      t("t5", "api-gateway / 1", "idle", 7, "api-gateway", report(reportId(2), 8 * MIN, {
+      // Claude Code's own session name (claude -n, /rename or its own title): shown after the host in the row's second line.
+      t("t5", "api-gateway / 1", "idle", 7, "api-gateway", { sessionName: "rate-limit-monitor" }, report(reportId(2), 8 * MIN, {
         issue: 31,
         summary: "rate limit 監控已上線，p95 從 820 ms 降到 310 ms。",
         commits: [{ sha: "9c3d7b1", title: "加上 rate limit 指標" }],
@@ -194,7 +195,7 @@ const hosts = {
         ...recap("terraform plan 有 3 筆變更，其中一筆說明含 <img src=x onerror=alert(1)>，等你確認後再 apply。", 3 * 60 * MIN + 10 * MIN),
       }), t("t2", "data-pipeline / 1", "working", 15, "data-pipeline", report(reportId(3), 40 * MIN, {
         summary: "重跑昨天失敗的批次，已全部完成。",
-      })), t("t3", "acme-web / ci", "idle", 4, "acme-web", { reportInvalid: Date.now() - 2 * MIN })],
+      }), { sessionName: "<b>x</b>" }), t("t3", "acme-web / ci", "idle", 4, "acme-web", { reportInvalid: Date.now() - 2 * MIN })],
     screen: { t3: ["generic", "~/code/acme-web", "修好 CI 的快取設定"], t1: ["generic", "~/code/infra", "檢查 terraform plan"], t2: ["generic", "~/code/data-pipeline", "重跑昨天失敗的批次"] },
   },
 };

@@ -745,6 +745,79 @@ test("Status event keeps the recap, and a recap alone sends no status frame", ()
   assert.equal(frames[0]!.terminal.recapAt, 1000);
 });
 
+/** A reader that gives only session names, by pid; every pid listed has a session file. */
+function fakeNames(byPid: Map<number, string>): RecapReader {
+  return {
+    read: async () => undefined,
+    readAll: async (pid) => (byPid.has(pid) ? { sessionName: byPid.get(pid)! } : {}),
+    hasSession: async () => true,
+  };
+}
+
+test("Claude Code session name in snapshots: the name reaches the hub, a tagged launcher terminal never carries one", async () => {
+  const set = parseLaunchers({
+    launchers: [
+      { id: "claude", label: "Claude Code", argv: ["claude"] },
+      { id: "codex", label: "Codex", argv: ["codex"] },
+    ],
+  });
+  const t3 = { address: "t3", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 2 };
+  const t2f = { address: "t2f", agent: "claude-code", cwd: "/n", state: "live", status: "idle", turn: 0 };
+  const t70 = { address: "t70", agent: null, cwd: "/a", state: "live", status: null, turn: 0 };
+  const pids: Record<string, number> = { t3: 64265, t2f: 5000, t70: 70000 };
+  const hc = {
+    ls: async () => [t3, t2f, t70],
+    lsTagged: async (id: string) => (id === "codex" ? [t70] : []),
+    get: async (t: string) => ({ address: t, foreground: { pid: pids[t] }, labels: {} }),
+  } as unknown as Hc;
+  // t2f's file has a derived name, so the reader gives none for it.
+  const reader = fakeNames(new Map([[64265, "daily-issue-report-history"], [70000, "not a Claude session"]]));
+  const { agent, snaps, sent } = await snapshotsWith(hc, reader, set);
+  agent.stop();
+  const byAddr = (a: string) => snaps()[0]!.terminals.find((t) => t.address === a)!;
+  assert.equal(byAddr("t3").sessionName, "daily-issue-report-history");
+  assert.ok(!("sessionName" in byAddr("t2f")), "folder-derived name is left out");
+  assert.ok(!("sessionName" in byAddr("t70")), "tagged launcher terminal");
+  assert.ok(onlySnapshots(sent));
+});
+
+test("Rename reaches the hub with the next snapshot, without a status frame", async () => {
+  const hc = {
+    ls: async () => [{ address: "t3", agent: "claude-code", cwd: "/r", state: "live", status: "done", turn: 2 }],
+    get: async (t: string) => ({ address: t, foreground: { pid: 64265 } }),
+  } as unknown as Hc;
+  const names = new Map([[64265, "A"]]);
+  const { agent, snaps, next, sent } = await snapshotsWith(hc, fakeNames(names));
+  assert.equal(snaps()[0]!.terminals[0]!.sessionName, "A");
+  await next();
+  assert.equal(snaps().length, 1, "nothing changed: no snapshot");
+  names.set(64265, "B");
+  await next();
+  assert.equal(snaps().length, 2, "a new name alone sends the snapshot");
+  assert.equal(snaps()[1]!.terminals[0]!.sessionName, "B");
+  assert.ok(onlySnapshots(sent), JSON.stringify(sent.map((f) => f.type)));
+  agent.stop();
+});
+
+test("Status event keeps the session name, and toTerminal keeps only a non-empty string sessionName", () => {
+  const frames: StatusFrame[] = [];
+  const clock = new FakeClock();
+  const tracker = new StatusTracker((f) => frames.push(f), () => {}, clock);
+  const snap = tracker.setSnapshot([
+    { address: "t3", agent: "claude-code", state: "live", status: "done", sessionName: "A" },
+    { address: "b", agent: "claude-code", state: "live", sessionName: "" },
+    { address: "c", agent: "claude-code", state: "live", sessionName: 42 },
+  ]);
+  const t = (a: string) => snap.terminals.find((x) => x.address === a)!;
+  assert.equal(t("t3").sessionName, "A");
+  for (const a of ["b", "c"]) assert.ok(!("sessionName" in t(a)), a);
+  clock.advance(1000);
+  tracker.onEventLine(JSON.stringify({ params: { type: "status", terminal: "t3", data: { status: { state: "working" } } } }));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0]!.terminal.status, "working");
+  assert.equal(frames[0]!.terminal.sessionName, "A");
+});
+
 test("toTerminal keeps recap fields only when they are well formed", () => {
   const tracker = new StatusTracker(() => {}, () => {});
   const snap = tracker.setSnapshot([

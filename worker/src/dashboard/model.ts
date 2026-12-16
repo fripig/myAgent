@@ -69,6 +69,8 @@ export interface Row {
   dir?: string;
   turn: number;
   workspace: string;
+  /** Claude Code's own session name, as the host agent sent it. */
+  sessionName?: string;
 }
 
 export type GroupBy = "host" | "workspace" | "status";
@@ -163,7 +165,7 @@ function matches(r: Row, o: ListOptions): boolean {
   if (o.hosts.length > 0 && !o.hosts.includes(r.host)) return false;
   if (o.hideIdle && IDLE_STATUSES.includes(r.status)) return false;
   const q = o.query.trim().toLowerCase();
-  return q === "" || [r.label, r.cwd, r.address, r.host].some((f) => f.toLowerCase().includes(q));
+  return q === "" || [r.label, r.cwd, r.address, r.host, r.sessionName ?? ""].some((f) => f.toLowerCase().includes(q));
 }
 
 function rowOrder(by: SortBy): (a: Row, b: Row) => number {
@@ -196,6 +198,22 @@ function asReport(v: unknown): SessionReport | undefined {
   return out;
 }
 
+/** The row's Claude Code session name, unless the label already shows it. */
+function shownSessionName(r: Row | undefined): string {
+  return r?.sessionName && !r.label.includes(r.sessionName) ? r.sessionName : "";
+}
+
+/** A session row's second line: host (when shown), session name, launcher label, then status message or address. */
+export function rowSubLine(r: Row, showHost: boolean): string {
+  return [showHost ? r.host : "", shownSessionName(r), r.launcherLabel ?? "", r.statusMsg ?? r.address].filter(Boolean).join(" · ");
+}
+
+/** The session panel's meta line: host, session name, address and status (已結束 once the session is no longer listed). */
+export function panelMetaLine(host: string, address: string, r: Row | undefined): string {
+  const name = shownSessionName(r);
+  return `${host} · ${name ? `${name} · ` : ""}${address} · ${r?.status ?? "已結束"}`;
+}
+
 /** Every listed terminal (Claude Code or tagged) as a row, unfiltered. */
 export function allRows(m: Model): Row[] {
   const rows: Row[] = [];
@@ -213,6 +231,7 @@ export function allRows(m: Model): Row[] {
         workspace: workspaceOf(t),
       };
       if (t.statusMsg) row.statusMsg = t.statusMsg;
+      if (typeof t.sessionName === "string" && t.sessionName !== "") row.sessionName = t.sessionName;
       if (typeof t.dir === "string" && t.dir !== "") row.dir = t.dir;
       if (typeof t.recap === "string" && t.recap !== "") {
         row.recap = t.recap;

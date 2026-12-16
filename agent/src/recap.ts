@@ -62,6 +62,17 @@ export function cleanRecap(content: string): string | undefined {
   return s === "" ? undefined : s;
 }
 
+/** A Claude Code session name as shown: control characters dropped, trimmed, cut to the limit. */
+export function cleanSessionName(name: string): string | undefined {
+  let s = name.replace(CONTROL, "").trim();
+  const chars = Array.from(s);
+  if (chars.length > LIMITS.maxClaudeSessionNameChars) s = chars.slice(0, LIMITS.maxClaudeSessionNameChars - 1).join("") + "…";
+  return s === "" ? undefined : s;
+}
+
+/** Session names worth showing: set by the owner or chosen by Claude Code; `derived` is only the folder name plus a suffix. */
+const NAME_SOURCES = new Set(["user", "auto"]);
+
 /** The recap a transcript line carries, if it is a usable `away_summary` entry. */
 function parseLine(line: Buffer): Recap | undefined {
   if (line.indexOf(MARKER) < 0) return undefined;
@@ -148,6 +159,8 @@ async function scanTail(fs: RecapFs, path: string, size: number, lineStart: numb
 export interface TranscriptFacts {
   recap?: Recap;
   report?: ReportFound;
+  /** Claude Code's own session name, from the session file (not the transcript). */
+  sessionName?: string;
 }
 
 export interface RecapReader {
@@ -214,17 +227,22 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs, extra
 
   async function readAll(pid: number): Promise<TranscriptFacts> {
     if (!validPid(pid)) return {};
+    // The name comes from the session file read just now, so a rename shows even when the transcript is
+    // unchanged, and it survives a failing transcript lookup.
+    let name: string | undefined;
+    const named = (out: TranscriptFacts): TranscriptFacts => (name === undefined ? out : { ...out, sessionName: name });
     try {
       const owner = await sessionOf(pid);
       if (!owner) return {};
-      const session = JSON.parse(owner.text) as { sessionId?: unknown } | null;
+      const session = JSON.parse(owner.text) as { sessionId?: unknown; name?: unknown; nameSource?: unknown } | null;
+      if (typeof session?.name === "string" && NAME_SOURCES.has(session.nameSource as string)) name = cleanSessionName(session.name);
       const sessionId = session?.sessionId;
-      if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return {};
+      if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return named({});
       const path = await transcriptOf(owner.folder, sessionId);
-      if (path === undefined) return {};
+      if (path === undefined) return named({});
       const { size, mtimeMs } = await fs.stat(path);
       const cached = results.get(path);
-      if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return facts(cached.found);
+      if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return named(facts(cached.found));
       // Transcripts only grow: when this one grew from a known line start, read only the new lines.
       const grown = cached !== undefined && size > cached.size && cached.tailStart >= 0 && size - cached.tailStart <= RECAP_SCAN_BYTES;
       const scan = await scanTail(fs, path, size, grown ? cached.tailStart : 0);
@@ -234,9 +252,9 @@ export function createRecapReader(home: string, fs: RecapFs = nodeRecapFs, extra
         return earlier && size - earlier.at <= RECAP_SCAN_BYTES ? earlier : undefined;
       });
       results.set(path, { size, mtimeMs, found, tailStart: scan.tailStart });
-      return facts(found);
+      return named(facts(found));
     } catch {
-      return {};
+      return named({});
     }
   }
 
